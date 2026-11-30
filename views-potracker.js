@@ -2211,8 +2211,12 @@ function _poTrackerReserve1021Flatten(baseRows) {
         if (info) {
           reserveDate = info.reserveDate || reserveDate;
           reserveExpiryDate = info.bookingExpiryDate || reserveExpiryDate;
-          delivered = info.deliveredForThisSO || 0;
         }
+      }
+      // ใช้จำนวนส่งมอบจริงจาก lot ตรงๆ (ไม่ผ่าน shortcut "SO ปิด/ออก invoice แล้ว = ส่งครบเสมอ" ของ stockSOItemReadyInfo)
+      // เพราะแท็บนี้ต้องแยกของที่จองไว้ใน 1021 แต่ยังไม่ถูกส่งออกจริง ออกจากของที่ส่งจริงแล้ว โดยไม่สนสถานะเอกสารของ SO
+      if (it.sku && typeof stockSOItemRealDeliveredQty === 'function') {
+        delivered = stockSOItemRealDeliveredQty(it.sku, so.id);
       }
       // สถานะส่งมอบของรายการนี้ — ใช้ตัดสินว่าควรไปอยู่แท็บไหน (ดู _poTrackerReserve1021Html):
       // pending = ยังไม่ส่งเลย (ต้องสนใจ/ติดตามต่อ), delivered = ส่งครบแล้ว (ไม่ต้องสนใจลิ้งจองอีก),
