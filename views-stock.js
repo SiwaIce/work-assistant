@@ -419,6 +419,17 @@ function stockSOItemReadyInfo(sku, qty, so) {
   };
 }
 
+// จำนวนที่ "ส่งมอบแล้ว" จริงจาก lot ใน 1021/8D01 ของ SO+SKU นี้ — ไม่ใช้ shortcut ของ stockSOItemReadyInfo ที่ถือว่า
+// SO ที่ปิด/ออก Invoice/ส่งแล้ว (สถานะเอกสาร) ส่งของครบเสมอ (เผื่อ SO บันทึกย้อนหลังที่ไม่มี lot จริงผูกไว้)
+// ใช้เฉพาะจุดที่ต้องรู้ว่าของในคลังจองถูกส่งออกจริงหรือยัง (แท็บ "จองคลัง 1021" ใน PO Tracker) เพราะเอกสาร SO ปิด/ออก
+// Invoice ไปแล้วไม่ได้แปลว่าของที่จองไว้ถูกส่งออกจากคลังจริงเสมอไป (เช่น ออก invoice ไปก่อนแล้วของยังรอส่งจริงทีหลัง)
+function stockSOItemRealDeliveredQty(sku, soId) {
+  if (!sku || !soId) return 0;
+  var lots = stockGetLots(sku);
+  return lots.filter(function(l) { return _stockIsBookLoc(l.location) && l.soId === soId && l.status === 'ส่งมอบแล้ว'; })
+    .reduce(function(s, l) { return s + (Number(l.qty) || 0); }, 0);
+}
+
 // เลขสุ่มกันชนกัน id — ใช้เป็น id ของกล่องประวัติเลื่อนจองที่ซ่อน/โชว์ได้ (toggle ผ่าน classList)
 var _stockChipHistSeq = 0;
 
