@@ -2201,7 +2201,14 @@ function _poTrackerReserve1021Flatten(baseRows) {
   baseRows.forEach(function(r) {
     var so = r.so;
     (so.items || []).forEach(function(it, idx) {
-      if (it.sourceType !== 'reserve_1021') return;
+      // ไม่พึ่ง it.sourceType อย่างเดียว — ถ้าจองคลัง 1021 จริงไว้แล้ว (มี lot จริงผูก SO+SKU นี้ที่คลัง 1021)
+      // ก็ต้องนับด้วย แม้ sourceType ของรายการจะยังไม่ถูกเซ็ตเป็น 'reserve_1021' ก็ตาม (เช่น จองผ่านหน้า "จัดการคลัง"
+      // โดยตรงด้วยการลากของเข้า 1021 แล้วผูก SO นี้ โดยไม่ได้เปิดฟอร์มแก้ไขรายการสินค้าของ SO มาบันทึกซ้ำอีกที
+      // ทำให้ it.sourceType ที่เก็บไว้จริงยังเป็นค่าเดิมอยู่ — ดู _soItemRowHtml ที่ override แค่ตอน render ฟอร์ม
+      // ไม่ได้ย้อนไปบันทึกกลับ item จนกว่าจะมีการ save ฟอร์มนั้นอีกครั้ง)
+      var hasRealLotAt1021 = it.sku && typeof stockGetLots === 'function' &&
+        stockGetLots(it.sku).some(function(l) { return l.location === '1021' && l.soId === so.id; });
+      if (it.sourceType !== 'reserve_1021' && !hasRealLotAt1021) return;
       var qty = Number(it.qty) || 0;
       var reserveDate = it.reserveDate || '';
       var reserveExpiryDate = it.reserveExpiryDate || '';
