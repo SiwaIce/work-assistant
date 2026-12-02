@@ -355,7 +355,15 @@ function _poTrackerByItemHtml(dealerName) {
   }
 
   if (allDealer) {
-    h += _csRenderFilterBar();
+    // _csRenderFilterBar ต้องมี st.poGroups/st.sos ไว้คำนวณชิปเดือน PO (ดู _csAvailableMonths) แต่โหมดนี้ไม่ได้
+    // เจาะจง Dealer เดียว รวม poGroups/sos จากทุก Dealer เข้า st ปลอมๆ ไว้ใช้แค่กับแถบ filter นี้
+    var allSt = { poGroups: [], sos: [] };
+    ST.getAll('dealers').forEach(function(d) {
+      var dst = _csDealerStats(d);
+      allSt.poGroups = allSt.poGroups.concat(dst.poGroups);
+      allSt.sos = allSt.sos.concat(dst.sos);
+    });
+    h += _csRenderFilterBar(allSt);
     if (csViewMode === 'po') return h + _csAllDealersPOHtml();
     if (csViewMode === 'so') return h + _csAllDealersSOHtml();
     return h + _csAllDealersProductHtml();
@@ -367,7 +375,7 @@ function _poTrackerByItemHtml(dealerName) {
   }
   var st = _csDealerStats(dealerRec);
   if (!st.sos.length) return h + '<div style="color:var(--text2);font-size:13px">Dealer นี้ยังไม่มี Sales Order</div>';
-  h += _csRenderFilterBar();
+  h += _csRenderFilterBar(st);
   if (csViewMode === 'po') return h + _csRenderByPO(dealerRec, st);
   if (csViewMode === 'so') return h + _csRenderBySO(dealerRec, st);
   return h + _csRenderByProduct(dealerRec, st);
