@@ -1114,6 +1114,7 @@ function rQuoteEstimator(el) {
   html += '<button class="btn bo" style="flex:1" onclick="showSolutionManagerM()">📂 จัดการ Solution</button>';
   html += '<button class="btn bo" style="flex:1" onclick="estimatorItems=[];_editingSolutionId=null;renderEstimatorItemsTable();">🗑️ ล้างทั้งหมด</button>';
   html += '</div>';
+  html += '<button class="btn bo" style="width:100%;margin-top:6px" onclick="copyEstimatorItemsList()">📋 ก็อปปี้รายการสินค้า (สำหรับ Project Pipeline)</button>';
   html += '<button class="btn bo" style="width:100%;margin-top:6px" onclick="estimatorToQuotation()">➡️ แปลงเป็นใบเสนอราคาจริง (ผูก Dealer)</button>';
   html += '</div>';
 
@@ -1225,6 +1226,21 @@ function updateEstimatorItemPrice(idx, price) {
 function removeEstimatorItem(idx) {
   estimatorItems.splice(idx, 1);
   renderEstimatorItemsTable();
+}
+
+// ก็อปปี้รายชื่อสินค้าใน Estimator เป็นข้อความบรรทัดเดียว (ชื่อ + " xN" ถ้าจำนวน > 1, คั่นด้วยจุลภาค)
+// ไว้ไปวางในช่อง "ข้อมูลสินค้า" ตอนสร้างโปรเจกต์ใน Google Sheet Project Pipeline — ไม่มีราคา
+function copyEstimatorItemsList() {
+  if (!estimatorItems.length) { toast('⚠️ ยังไม่มีสินค้าในรายการ'); return; }
+  var text = estimatorItems.map(function(it) {
+    var qty = Number(it.quantity) || 1;
+    return it.name + (qty > 1 ? ' x' + qty : '');
+  }).join(', ');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function() { toast('📋 คัดลอกรายการสินค้าแล้ว — ไปวางใน Project Pipeline ได้เลย'); }).catch(function() { toast('❌ คัดลอกไม่สำเร็จ'); });
+  } else {
+    toast('❌ เบราว์เซอร์ไม่รองรับการคัดลอก');
+  }
 }
 
 // ป้าย/ปุ่ม Level ต่อรายการใน Estimator (เหมือน _qiLevelChips ของใบเสนอราคาจริง) — เลือกเลเวลรายการนี้
