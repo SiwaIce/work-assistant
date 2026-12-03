@@ -1062,7 +1062,22 @@ function _pqiConfirmAdd() {
 // บันทึกชุดสินค้าที่ใช้บ่อยเป็น "Solution" เรียกซ้ำได้ (เก็บแค่ model+qty ราคาคำนวณสดเสมอ)
 // ================================================================
 var estimatorItems = [];
+var estimatorLevel = 'RRP'; // ระดับราคา "ทั้งหมด" ของ Estimator — ค่าเริ่มต้นเหมือนเดิม (RRP) ไม่กระทบของเก่า
 var _editingSolutionId = null; // ถ้าตั้งไว้ = กำลังแก้ไข Solution นี้ (บันทึกทับ)
+
+// ตัวเลือกระดับราคาแบบเดียวกับที่ใช้ตอนสร้าง/แก้ใบเสนอราคาจริง (ดู levelOptions ใน showCreateQuotationModal)
+function _estLevelOptionsHtml(selected) {
+  var levels = [
+    ['RRP', '💰 RRP (ราคาขายปลีก)'],
+    ['S', '👑 S (Type 1)'],
+    ['A', '⭐ A (Type 2)'],
+    ['B', '📦 B (Type 3)'],
+    ['Other', '🔄 Other (Type 4)']
+  ];
+  var h = '';
+  levels.forEach(function(lv) { h += '<option value="' + lv[0] + '"' + (lv[0] === selected ? ' selected' : '') + '>' + lv[1] + '</option>'; });
+  return h;
+}
 
 function getSolutionPresets() { return ST.getAll('solutionPresets'); }
 function saveSolutionPresets(list) {
@@ -1073,12 +1088,16 @@ function saveSolutionPresets(list) {
 function rQuoteEstimator(el) {
   document.getElementById('pgT').textContent = '💡 ประเมินราคาคร่าวๆ';
   estimatorItems = [];
+  estimatorLevel = 'RRP';
 
   var html = '<div style="max-width:640px;margin:0 auto">';
   html += _qtTabsHtml('quoteEstimator');
-  html += '<div style="font-size:11px;color:var(--text2);margin:8px 0 14px">⚡ เลือกสินค้าก่อนได้เลย ยังไม่ต้องผูก Dealer — พร้อมแล้วกด "แปลงเป็นใบเสนอราคาจริง" ด้านล่างเพื่อเลือก Dealer/ระดับราคาทีหลัง</div>';
+  html += '<div style="font-size:11px;color:var(--text2);margin:8px 0 14px">⚡ เลือกสินค้าก่อนได้เลย ยังไม่ต้องผูก Dealer — เลือกระดับราคาได้เลยที่นี่ (ทั้งหมด หรือรายการ) หรือพร้อมแล้วกด "แปลงเป็นใบเสนอราคาจริง" ด้านล่างเพื่อผูก Dealer</div>';
 
   html += '<div id="estPresetZone"></div>';
+
+  html += '<div class="fg" style="margin-bottom:10px"><label>💰 ระดับราคา (ใช้กับทุกรายการ)</label>' +
+    '<select id="estLevelAll" class="fm-input" onchange="changeEstimatorGlobalLevel(this.value)">' + _estLevelOptionsHtml(estimatorLevel) + '</select></div>';
 
   html += '<div style="display:flex;gap:6px;margin-bottom:12px" id="estAddRow">';
   html += '<input type="text" id="estNewModel" list="estProdList" class="fm-input" placeholder="🔍 ค้นหาสินค้า..." style="flex:1" autocomplete="off">';
@@ -1135,7 +1154,8 @@ function renderEstimatorItemsTable() {
     h += '<td class="pipe-row-num" style="text-align:center">' + (i + 1) + '</td>';
     h += '<td>' + sanitize(item.name) + '</td>';
     h += '<td style="text-align:center"><input type="number" value="' + (item.quantity || 1) + '" min="1" style="width:60px;text-align:center;padding:4px" onchange="updateEstimatorItemQty(' + i + ', this.value)"></td>';
-    h += '<td style="text-align:right"><input type="text" inputmode="decimal" class="js-money" value="' + nmI(item.unitPrice || 0) + '" style="width:100px;text-align:right;padding:4px" onchange="updateEstimatorItemPrice(' + i + ', this.value)"></td>';
+    h += '<td style="text-align:right"><input type="text" inputmode="decimal" class="js-money" value="' + nmI(item.unitPrice || 0) + '" style="width:100px;text-align:right;padding:4px" onchange="updateEstimatorItemPrice(' + i + ', this.value)">' +
+      '<div style="display:flex;gap:2px;justify-content:flex-end;margin-top:3px">' + _eiLevelChips(item, i) + '</div></td>';
     h += '<td style="text-align:right;font-weight:700;color:#22c55e">' + formatNumber(item.amount) + ' ฿</td>';
     h += '<td style="text-align:center"><button class="btn bsm bd" onclick="removeEstimatorItem(' + i + ')">🗑️</button></td>';
     h += '</tr>';
@@ -1167,14 +1187,18 @@ function addEstimatorItemFromInput() {
   var product = products.find(function(p) { return p.name === modelName; });
   if (!product) { toast('ไม่พบสินค้าในระบบ'); return; }
 
-  var unitPrice = getModelPriceByLevelForQuote(modelName, 'RRP');
+  var unitPrice = getModelPriceByLevelForQuote(modelName, estimatorLevel);
 
   var existing = estimatorItems.find(function(it) { return it.name === modelName; });
   if (existing) {
     existing.quantity += qty;
+    if (existing.priceLevel && unitPrice > 0) { // ไม่เขียนทับด้วย 0 — คงราคาเดิมไว้ถ้าหาราคาใหม่ไม่ได้ (เหมือน addQuotationItemFromInput)
+      existing.unitPrice = unitPrice;
+      existing.priceLevel = estimatorLevel;
+    }
     existing.amount = existing.quantity * existing.unitPrice;
   } else {
-    estimatorItems.push({ sku: product.sku || '', name: modelName, quantity: qty, unitPrice: unitPrice, amount: qty * unitPrice });
+    estimatorItems.push({ sku: product.sku || '', name: modelName, quantity: qty, unitPrice: unitPrice, amount: qty * unitPrice, priceLevel: estimatorLevel });
   }
 
   modelInput.value = '';
@@ -1194,6 +1218,7 @@ function updateEstimatorItemPrice(idx, price) {
   price = parseNum(price);
   estimatorItems[idx].unitPrice = price;
   estimatorItems[idx].amount = (estimatorItems[idx].quantity || 1) * price;
+  estimatorItems[idx].priceLevel = null; // แก้ราคาเองมือ ไม่ผูกกับ Level ไหนแล้ว (ป้าย Level จะไม่ highlight) — เหมือน updateQuotationItemPrice
   renderEstimatorItemsTable();
 }
 
@@ -1202,13 +1227,62 @@ function removeEstimatorItem(idx) {
   renderEstimatorItemsTable();
 }
 
-// โหลด Solution ที่บันทึกไว้ — ดึงแค่ model+qty แล้วคำนวณราคาสดจากสินค้าปัจจุบันเสมอ (ไม่ใช้ราคาแช่แข็งตอนบันทึก)
+// ป้าย/ปุ่ม Level ต่อรายการใน Estimator (เหมือน _qiLevelChips ของใบเสนอราคาจริง) — เลือกเลเวลรายการนี้
+// รายการเดียว override ระดับราคา "ทั้งหมด" (estimatorLevel) ได้ ปุ่มที่ตรงกับ item.priceLevel จะ highlight
+// สีแดงถ้าไม่ตรงกับ estimatorLevel ปัจจุบัน (เตือนว่าราคานี้ไม่ได้มาจากระดับที่เลือกไว้ตอนนี้)
+function _eiLevelChips(item, idx) {
+  var levels = ['RRP', 'S', 'A', 'B', 'Other'];
+  var itemLevel = item.priceLevel || null;
+  var html = '';
+  levels.forEach(function(lv) {
+    var isActive = itemLevel === lv;
+    var isMismatch = isActive && lv !== estimatorLevel;
+    var style;
+    if (isMismatch) style = 'border:1px solid #ef4444;background:#7f1d1d;color:#fca5a5';
+    else if (isActive) style = 'border:1px solid var(--accent);background:var(--accent-light);color:var(--accent)';
+    else style = 'border:1px solid var(--border);background:transparent;color:var(--text2)';
+    html += '<button type="button" title="ตั้งราคารายการนี้ตาม Level ' + lv + '" style="padding:1px 5px;font-size:9px;border-radius:4px;cursor:pointer;line-height:1.6;' + style + '" onclick="_eiSetItemLevel(' + idx + ',\'' + lv + '\')">' + lv + '</button>';
+  });
+  return html;
+}
+
+function _eiSetItemLevel(idx, level) {
+  var item = estimatorItems[idx];
+  if (!item) return;
+  var newPrice = getModelPriceByLevelForQuote(item.name, level);
+  if (newPrice > 0) {
+    item.unitPrice = newPrice;
+    item.amount = (Number(item.quantity) || 1) * newPrice;
+  }
+  item.priceLevel = level;
+  renderEstimatorItemsTable();
+}
+
+// เปลี่ยนระดับราคา "ทั้งหมด" — re-price ทุกรายการที่ยังผูกกับ Level อยู่ (ไม่แตะรายการที่เคยแก้ราคาเองมือ
+// priceLevel เป็น null — เหมือนตอนเพิ่มสินค้าซ้ำ กันราคาค้างแบบไม่ได้ตั้งใจ)
+function changeEstimatorGlobalLevel(level) {
+  estimatorLevel = level;
+  estimatorItems.forEach(function(item) {
+    if (!item.priceLevel) return;
+    var newPrice = getModelPriceByLevelForQuote(item.name, level);
+    if (newPrice > 0) {
+      item.unitPrice = newPrice;
+      item.amount = (Number(item.quantity) || 1) * newPrice;
+    }
+    item.priceLevel = level;
+  });
+  renderEstimatorItemsTable();
+}
+
+// โหลด Solution ที่บันทึกไว้ — ดึงแค่ model+qty+level แล้วคำนวณราคาสดจากสินค้าปัจจุบันเสมอ (ไม่ใช้ราคาแช่แข็งตอนบันทึก)
+// level เก่าที่บันทึกไม่มี field นี้ (ก่อนรองรับเลือกเลเวล) ถือเป็น RRP เหมือนพฤติกรรมเดิม
 function loadSolutionPreset(presetId) {
   var preset = getSolutionPresets().find(function(p) { return p.id === presetId; });
   if (!preset) return;
   estimatorItems = (preset.items || []).map(function(it) {
-    var unitPrice = getModelPriceByLevelForQuote(it.name, 'RRP');
-    return { sku: it.sku || '', name: it.name, quantity: it.quantity || 1, unitPrice: unitPrice, amount: (it.quantity || 1) * unitPrice };
+    var level = it.level || 'RRP';
+    var unitPrice = getModelPriceByLevelForQuote(it.name, level);
+    return { sku: it.sku || '', name: it.name, quantity: it.quantity || 1, unitPrice: unitPrice, amount: (it.quantity || 1) * unitPrice, priceLevel: level };
   });
   renderEstimatorItemsTable();
   toast('📂 โหลด "' + preset.name + '" แล้ว');
@@ -1264,7 +1338,7 @@ function saveSolutionPreset() {
   var name = (document.getElementById('estSolName').value || '').trim();
   if (!name) { toast('กรุณาใส่ชื่อ Solution'); return; }
   var presets = getSolutionPresets();
-  var items = estimatorItems.map(function(it) { return { name: it.name, sku: it.sku || '', quantity: it.quantity }; });
+  var items = estimatorItems.map(function(it) { return { name: it.name, sku: it.sku || '', quantity: it.quantity, level: it.priceLevel || null }; });
   if (_editingSolutionId) {
     var p = presets.filter(function(x){ return x.id === _editingSolutionId; })[0];
     if (p) { p.name = name; p.items = items; p.updatedAt = new Date().toISOString(); }
