@@ -650,8 +650,9 @@ function _poTrackerSummaryBySOHtml(soGroups, selectedBuckets) {
   var html = '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">';
   html += '<div style="font-size:11px;color:var(--text2)">📦 ' + groups.length + ' SO / ' + itemCount + ' รายการ</div>';
   html += '<div style="display:flex;gap:6px">';
-  html += '<button class="btn bsm bo" onclick="poTrackerSetAllSummarySOCollapse(' + JSON.stringify(ids) + ',false)">▼ กางทั้งหมด</button>';
-  html += '<button class="btn bsm bo" onclick="poTrackerSetAllSummarySOCollapse(' + JSON.stringify(ids) + ',true)">▶ พับทั้งหมด</button>';
+  var idsArg = '[' + ids.map(jsArg).join(',') + ']';
+  html += '<button class="btn bsm bo" onclick="poTrackerSetAllSummarySOCollapse(' + idsArg + ',false)">▼ กางทั้งหมด</button>';
+  html += '<button class="btn bsm bo" onclick="poTrackerSetAllSummarySOCollapse(' + idsArg + ',true)">▶ พับทั้งหมด</button>';
   html += '</div></div>';
 
   groups.forEach(function(g) {
