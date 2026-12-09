@@ -540,6 +540,7 @@ function showSORecordShipmentModal(soId) {
   body += '<button type="button" class="btn bsm" style="flex:1" onclick="_soShipFillAll(\'' + soId + '\')">✅ ส่งทั้งหมดทุกรายการ</button>';
   body += '<button type="button" class="btn bsm" style="flex:1" onclick="_soShipClearAll(\'' + soId + '\')">🧹 ล้างทั้งหมด</button>';
   body += '</div>';
+  body += '<button type="button" class="btn bo bsm btn-full" style="margin-bottom:8px" onclick="_soShipFillEntirePO(\'' + soId + '\')" title="ส่งเต็มจำนวนคงค้างทุกรายการ ไม่สนสต็อก — ใช้บันทึกข้อมูลย้อนหลังที่เคยส่งไปแล้วก่อนใช้โปรแกรมนี้">📄 ส่งทั้ง PO (ไม่สนสต็อก — บันทึกย้อนหลัง)</button>';
   trackedItems.forEach(function(it, idx) {
     var info = (typeof stockSOItemReadyInfo === 'function') ? stockSOItemReadyInfo(it.sku, it.qty, s) : { deliveredForThisSO: 0, bookedForThisSO: 0, from0001: 0, shortfall: 0 };
     var qty1021 = info.bookedForThisSO || 0;
@@ -614,6 +615,15 @@ function _soShipFillItem(soId, idx) {
 // กรอกทุกรายการให้เต็มสูงสุดทั้งช่อง 1021 และ 1001 ในคลิกเดียว (ไม่รวมช่องบันทึกย้อนหลัง ต้องตัดสินใจเป็นรายรายการ)
 function _soShipFillAll(soId) {
   document.querySelectorAll('[id^="soShip_q1021_"], [id^="soShip_q0001_"]').forEach(function(inp) {
+    inp.value = inp.getAttribute('max') || 0;
+  });
+  _soShipUpdateTotals(soId);
+}
+// ส่งทั้ง PO ในคลิกเดียว ไม่สนสต็อก — เติมทั้ง 1021/1001 ให้เต็ม "และ" ช่องบันทึกย้อนหลัง (ขาดอีก...) ให้เต็มด้วย
+// ใช้สำหรับบันทึกข้อมูล invoice ที่ลูกค้าได้รับของไปแล้วจริงก่อนเริ่มใช้โปรแกรมนี้ ไม่ต้องสนใจว่าของในระบบพอหรือไม่
+// ส่วนที่สต็อกจริงไม่พอ (ช่องบันทึกย้อนหลัง) จะเข้าทาง stockDeliverSOItemBackdated ซึ่งไม่หัก/ไม่ย้าย lot จริงที่ไหนเลย กันไม่ให้สต็อกติดลบ
+function _soShipFillEntirePO(soId) {
+  document.querySelectorAll('[id^="soShip_q1021_"], [id^="soShip_q0001_"], [id^="soShip_qShort_"]').forEach(function(inp) {
     inp.value = inp.getAttribute('max') || 0;
   });
   _soShipUpdateTotals(soId);
@@ -1691,7 +1701,7 @@ function rSODetail(el) {
         html += '<b>รอบที่ ' + roundNo + '</b> — ' + (sh.date ? fD(sh.date) : '-');
         if (sh.doNumber) html += ' · DO ' + qcopyHtml(sh.doNumber);
         if (sh.invoiceNumber) html += ' · INV ' + qcopyHtml(sh.invoiceNumber);
-        if (sh.doNumber || sh.invoiceNumber) html += ' <a href="#" onclick="showInvoiceDetailModal(\'' + s.id + '\',\'' + sh.id + '\');return false" title="ดูรายละเอียดรอบนี้">🔎</a>';
+        html += ' <a href="#" onclick="showInvoiceDetailModal(\'' + s.id + '\',\'' + sh.id + '\');return false" title="ดูรายละเอียด/แก้ไขรอบนี้">🔎 ดู/แก้ไข</a>';
         if (itemsTxt) html += '<div style="color:var(--text2)">' + itemsTxt + '</div>';
         if (sh.note) html += '<div style="color:var(--text2)">📝 ' + sanitize(sh.note) + '</div>';
         html += '</div>';
