@@ -70,7 +70,7 @@ function _poTrackerItemBucket(it, so) {
   }
   if (it.sourceType === 'pr_po') return 'pending_prpo';
   if (it.sourceType === 'restock') return 'pending_restock';
-  if (it.sourceType === 'reserve_1021' || it.sourceType === 'reserve_8d01') return 'reserved';
+  if (_soIsReserveSrc(it.sourceType)) return 'reserved';
   if (it.sourceType === 'central_wh') return 'ready';
   return 'not_sent';
 }
@@ -100,8 +100,11 @@ function _poTrackerItemRemark(it, so) {
     if (it.restockExpectedDate) rbits.push('คาดว่าเข้า stock ' + fD(it.restockExpectedDate));
     return rbits.join(' — ');
   }
-  if (it.sourceType === 'reserve_1021') return '📌 จองคลัง 1021 ' + remQty + ' ชิ้น' + bookedNote;
-  if (it.sourceType === 'reserve_8d01') return '🧳 จองคลัง 8D01 ' + remQty + ' ชิ้น' + bookedNote;
+  if (_soIsReserveSrc(it.sourceType)) {
+    var remLoc = _soLocForSrc(it.sourceType) || '1021';
+    var remIcon = remLoc === '1021' ? '📌' : (remLoc === '8D01' ? '🧳' : '📦');
+    return remIcon + ' จองคลัง ' + remLoc + ' ' + remQty + ' ชิ้น' + bookedNote;
+  }
   if (it.sourceType === 'central_wh') return '🏢 ส่งจากคลังกลาง';
   // ยังไม่ระบุ sourceType (หรือระบุไว้แต่ของยังไม่พร้อมตามที่เช็คไปแล้วด้านบน) — fallback ไปดูความพร้อมส่งจริงจากสต็อก
   if (info && info.shortfall > 0) return '⚠️ ขาดอีก ' + info.shortfall + ' ชิ้น';
@@ -169,7 +172,7 @@ function _poTrackerBuildRow(s) {
   }).length;
   // รายการที่จองคลัง (1021/8D01) ใกล้หมดเขต (<=2 วัน) หรือเลยกำหนดแล้ว — เดิมเห็นได้แค่ตอนสลับไปแท็บ "จองคลัง 1021" เท่านั้น
   var reserveUrgent = (s.items || []).filter(function(it) {
-    if (it.sourceType !== 'reserve_1021' && it.sourceType !== 'reserve_8d01') return false;
+    if (!_soIsReserveSrc(it.sourceType)) return false;
     if (!it.sku || typeof stockSOItemReadyInfo !== 'function') return false;
     var info = stockSOItemReadyInfo(it.sku, Number(it.qty) || 0, s);
     if (!info || !info.bookingExpiryDate) return false;
@@ -1702,7 +1705,7 @@ function poTrackerExportEditTemplateXlsx(soList, filenameSuffix) {
   });
 }
 
-function _poTrackerSourceTypeLabel(key) { return (SO_ITEM_SOURCE_TYPES[key || ''] || {}).label || (key || ''); }
+function _poTrackerSourceTypeLabel(key) { return (_soItemSourceTypes()[key || ''] || {}).label || (key || ''); }
 function _poTrackerSoStatusLabel(key) { return (SO_STATUS[key] || {}).label || (key || ''); }
 
 function _poTrackerExportEditTemplateXlsxImpl(soList, filenameSuffix) {
@@ -1753,7 +1756,8 @@ function _poTrackerExportEditTemplateXlsxImpl(soList, filenameSuffix) {
   Object.keys(SO_STATUS).forEach(function(k) { guide.push(['', SO_STATUS[k].label]); });
   guide.push(['']);
   guide.push(['ค่าที่ใส่ได้ — ประเภทแหล่งที่มา']);
-  Object.keys(SO_ITEM_SOURCE_TYPES).forEach(function(k) { guide.push(['', SO_ITEM_SOURCE_TYPES[k].label]); });
+  var srcTypesGuide = _soItemSourceTypes();
+  Object.keys(srcTypesGuide).forEach(function(k) { guide.push(['', srcTypesGuide[k].label]); });
   guide.push(['']);
   guide.push(['ค่าที่ใส่ได้ — สถานะ PR/PO (ค่า ณ ตอน export นี้ — ถ้ามีการเพิ่ม/แก้ที่ ⚙️ ตั้งค่าหลังจากนี้ ให้ export ใหม่)']);
   (cfg.prpoStatuses || []).forEach(function(p) { guide.push(['', p.name]); });
@@ -1909,7 +1913,7 @@ function _previewPoTrackerImport_impl(input) {
       }
 
       // ประเภทแหล่งที่มา
-      var srcLookup = _poTrackerFindEnumKeyByLabel(SO_ITEM_SOURCE_TYPES, r[H.sourceType]);
+      var srcLookup = _poTrackerFindEnumKeyByLabel(_soItemSourceTypes(), r[H.sourceType]);
       if (!srcLookup.ok) {
         rowRejects.push('ประเภทแหล่งที่มาไม่ถูกต้อง: "' + r[H.sourceType] + '"');
       } else if (srcLookup.key !== (it.sourceType || '')) {

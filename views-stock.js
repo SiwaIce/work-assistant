@@ -35,8 +35,13 @@ var STOCK_DEFAULT_LOCATIONS = [
 ];
 var STOCK_BOOKING_STATUSES = ['รอส่งมอบ', 'เตรียมส่งมอบ', 'ส่งมอบแล้ว', 'ยกเลิก'];
 
-// คลังที่ใช้กลไก "จอง" (ล็อกให้ dealer เฉพาะราย + วันหมดจอง) — 1021 ผูกกับ SO แล้ว, 8D01 คือจองไว้ก่อนมี SO (sales rep ถือของ 5 วัน)
-function _stockIsBookLoc(code) { return code === '1021' || code === '8D01'; }
+// คลังที่ใช้กลไก "จอง" (ล็อกให้ dealer เฉพาะราย + วันหมดจอง) — ไดนามิกตามฟิลด์ bookingExpiry ของคลัง (ไม่ hardcode
+// แค่ 1021/8D01 อีกต่อไป) 1021 ผูกกับ SO แล้ว, 8D01 คือจองไว้ก่อนมี SO (sales rep ถือของ 5 วัน) — เพิ่มคลังจองใหม่ได้
+// จากหน้า "+ เพิ่มคลัง" โดยตั้ง "กำหนดจอง" ไม่เป็น "ไม่มี" แล้วจะกลายเป็นตัวเลือก "จองจากคลัง" ในฟอร์ม SO ทันที (ดู views-so.js)
+function _stockIsBookLoc(code) {
+  var loc = getStockLocations().filter(function(l) { return l.code === code; })[0];
+  return !!(loc && loc.bookingExpiry && loc.bookingExpiry !== 'none');
+}
 
 // เช็คก่อนย้าย lot ที่ล็อกให้ dealer เจ้าหนึ่งไว้ (1021/8D01 ที่ยังไม่หมดจอง) ไปให้ dealer อื่น — คืน true ถ้าย้ายได้ (ไม่ติดเงื่อนไข หรือผู้ใช้ยืนยันแล้ว)
 function _stockConfirmDealerMove(lot, newDealerName) {
@@ -483,15 +488,16 @@ function stockSOItemReadinessHtml(sku, qty, so, item) {
   // stockPreviewAllocation ไม่รู้จัก sourceType เลย เป็นแค่เช็คสต็อกจริงล้วนๆ — โชว์คู่กับชิป "จองคลัง 1021 แล้ว" จะดู
   // ขัดแย้งกันเอง (ผู้ใช้เข้าใจผิดว่าจองไปแล้วแต่ระบบยังขึ้นขาดอยู่) ทั้งที่จริงคือแค่ยังไม่มี stock lot จริงรองรับแผนนั้น
   var hasOwnRemainderPlan = unbookedQty > 0 &&
-    (item.sourceType === 'reserve_1021' || item.sourceType === 'reserve_8d01' || item.sourceType === 'restock');
+    ((typeof _soIsReserveSrc === 'function' && _soIsReserveSrc(item.sourceType)) || item.sourceType === 'restock');
   h += _stockAllocBadgesHtml(sku, { from0001: from0001, fromQI: fromQI, shortfall: hasOwnRemainderPlan ? 0 : shortfall, qiLeftover: 0 });
-  // ชิปเสริม: ระบุไว้เองว่าจองจากคลัง 1021/8D01 (item.sourceType จากฟอร์มแก้ไขรายการ) — เป็นการประกาศแผนเอง ไม่ได้ผูกกับ lot จริงเหมือนปุ่ม "ยืนยัน & ย้ายเข้า 1021" ด้านบน
-  // ถ้ามี lot จริงผูกกับ SO นี้ใน 1021 ครบจำนวนแล้ว (badge "✓ พร้อมส่ง...จองใน 1021 แล้ว" ด้านบนโชว์ไปแล้ว) ไม่ต้องซ้ำชิปนี้อีก เพราะ _soItemRowHtml
+  // ชิปเสริม: ระบุไว้เองว่าจองจากคลังจอง (item.sourceType จากฟอร์มแก้ไขรายการ — ดู views-so.js: _soLocForSrc) —
+  // เป็นการประกาศแผนเอง ไม่ได้ผูกกับ lot จริงเหมือนปุ่ม "ยืนยัน & ย้ายเข้า 1021" ด้านบน ถ้ามี lot จริงผูกกับ SO นี้
+  // ครบจำนวนแล้ว (badge "✓ พร้อมส่ง...จองใน 1021 แล้ว" ด้านบนโชว์ไปแล้ว) ไม่ต้องซ้ำชิปนี้อีก เพราะ _soItemRowHtml
   // จะ sync sourceType ให้ตรงกับคลังจริงอัตโนมัติอยู่แล้ว โชว์ซ้ำจะดูเหมือนมี 2 การจองคนละที่ — แต่ถ้าจองจริงมาแค่บางส่วน
   // (unbookedQty > 0) ยังต้องโชว์ชิปนี้สำหรับส่วนที่เหลือที่ยังไม่ได้จองจริง
-  if ((item.sourceType === 'reserve_1021' && unbookedQty > 0) || item.sourceType === 'reserve_8d01') {
-    var resLoc = item.sourceType === 'reserve_1021' ? '1021' : '8D01';
-    var resIcon = item.sourceType === 'reserve_1021' ? '📌' : '🧳';
+  var resLoc = (typeof _soLocForSrc === 'function') ? _soLocForSrc(item.sourceType) : '';
+  if (resLoc && (resLoc === '1021' ? unbookedQty > 0 : true)) {
+    var resIcon = resLoc === '1021' ? '📌' : (resLoc === '8D01' ? '🧳' : '📦');
     var resQtyLabel = (bookedForThisSO > 0 ? 'อีก ' : '') + unbookedQty + ' ชิ้น';
     h += '<div style="font-size:10px;margin-top:2px;margin-bottom:3px">';
     h += '<span style="padding:2px 7px;border-radius:6px;border:1px solid #86efac55;background:#86efac22;color:#166534;display:inline-block;margin-right:4px">' + resIcon + ' จองคลัง ' + resLoc + ' ' + resQtyLabel + '</span>';

@@ -810,11 +810,10 @@ function _soSummaryItemStatusInfo(it, s) {
   } else if (it.sourceType === 'restock') {
     status = '⏳ รอของเข้า (Run rate) ' + remQty + ' ชิ้น' + bookedNote;
     if (it.restockExpectedDate) note = 'คาดว่าเข้า stock ' + fD(it.restockExpectedDate);
-  } else if (it.sourceType === 'reserve_1021') {
-    status = '📌 จองคลัง 1021 (' + remQty + ' ชิ้น)' + bookedNote;
-    if (it.reserveExpiryDate) note = 'จองถึง ' + fD(it.reserveExpiryDate);
-  } else if (it.sourceType === 'reserve_8d01') {
-    status = '🧳 จองคลัง 8D01 (' + remQty + ' ชิ้น)' + bookedNote;
+  } else if (_soIsReserveSrc(it.sourceType)) {
+    var stReserveLoc = _soLocForSrc(it.sourceType) || '1021';
+    var stReserveIcon = stReserveLoc === '1021' ? '📌' : (stReserveLoc === '8D01' ? '🧳' : '📦');
+    status = stReserveIcon + ' จองคลัง ' + stReserveLoc + ' (' + remQty + ' ชิ้น)' + bookedNote;
     if (it.reserveExpiryDate) note = 'จองถึง ' + fD(it.reserveExpiryDate);
   } else if (it.sourceType === 'central_wh') {
     status = '🏢 ส่งจากคลังกลาง';
@@ -2535,15 +2534,35 @@ function _soFillFromPipe(pipeId) {
   window._soQuoteItemsSnapshot = null;
 }
 
-// sourceType ต่อรายการ: reserve_1021 (จองจากคลัง 1021) | reserve_8d01 (จองจากคลัง 8D01) | central_wh (ส่งจากคลังกลางเลย) | pr_po (ต้องเปิด PR/PO เพิ่ม) | restock (สินค้า Run rate รอรอบสั่งเข้า stock ปกติ ไม่ได้เปิด PR/PO ต่อใบ)
-var SO_ITEM_SOURCE_TYPES = {
-  '':            { label: '— ยังไม่ระบุ —' },
-  reserve_1021:  { label: '📌 จองจากคลัง 1021' },
-  reserve_8d01:  { label: '🧳 จองจากคลัง 8D01' },
-  central_wh:    { label: '🏢 ส่งจากคลังกลาง' },
-  pr_po:         { label: '🛒 ต้องเปิด PR/PO เพิ่ม' },
-  restock:       { label: '⏳ รอของเข้า (Run rate)' }
-};
+// sourceType ต่อรายการ: reserve_<code ตัวพิมพ์เล็ก> (จองจากคลังที่ตั้งค่า "กำหนดจอง" ไว้ — ดู views-stock.js:
+// _stockIsBookLoc, ไดนามิกตามคลังที่มีจริง ไม่ hardcode แค่ 1021/8D01 อีกต่อไป เพิ่มคลังจองใหม่ได้จากหน้า
+// "📦 จัดการคลัง" > "+ เพิ่มคลัง" โดยตั้ง "กำหนดจอง" ไม่เป็น "ไม่มี") | central_wh (ส่งจากคลังกลางเลย) |
+// pr_po (ต้องเปิด PR/PO เพิ่ม) | restock (สินค้า Run rate รอรอบสั่งเข้า stock ปกติ ไม่ได้เปิด PR/PO ต่อใบ)
+function _soBookLocations() {
+  if (typeof getStockLocations !== 'function' || typeof _stockIsBookLoc !== 'function') return [];
+  return getStockLocations().filter(function(l) { return _stockIsBookLoc(l.code); });
+}
+function _soSrcForLoc(code) { return 'reserve_' + (code || '').toLowerCase(); }
+function _soIsReserveSrc(sourceType) { return !!sourceType && sourceType.indexOf('reserve_') === 0; }
+// คืนโค้ดคลังจริง (ตัวพิมพ์ตามที่บันทึกไว้ เช่น '8D01') จาก sourceType แบบ 'reserve_xxx' — คืนค่าว่างถ้าไม่ใช่
+// คลังจองที่มีอยู่จริงตอนนี้ (เช่น คลังถูกลบ/ปิดกำหนดจองไปแล้วหลังจากรายการนี้ถูกบันทึกไว้)
+function _soLocForSrc(sourceType) {
+  if (!_soIsReserveSrc(sourceType)) return '';
+  var suffix = sourceType.slice(8);
+  var loc = _soBookLocations().filter(function(l) { return l.code.toLowerCase() === suffix; })[0];
+  return loc ? loc.code : '';
+}
+function _soItemSourceTypes() {
+  var types = { '': { label: '— ยังไม่ระบุ —' } };
+  _soBookLocations().forEach(function(l) {
+    var icon = l.code === '1021' ? '📌' : (l.code === '8D01' ? '🧳' : '📦');
+    types[_soSrcForLoc(l.code)] = { label: icon + ' จองจากคลัง ' + l.code + (l.name ? ' (' + l.name + ')' : '') };
+  });
+  types.central_wh = { label: '🏢 ส่งจากคลังกลาง' };
+  types.pr_po =      { label: '🛒 ต้องเปิด PR/PO เพิ่ม' };
+  types.restock =    { label: '⏳ รอของเข้า (Run rate)' };
+  return types;
+}
 
 // ตัวเลือก "สถานะ PR/PO" ดึงจาก cfg.prpoStatuses (แก้ไข/เพิ่ม/ลบ/เรียงลำดับได้ที่ ⚙️ ตั้งค่า) — ให้เพิ่มสถานะใหม่สดๆ
 // จากตรงนี้ได้เลยผ่านตัวเลือก "+ เพิ่มสถานะใหม่..." ไม่ต้องออกไปหน้า Admin
@@ -2595,7 +2614,7 @@ function _soItemRowHtml(idx, model, qty, price, sku, item, so) {
       realLock = stockInfo;
       lockRemainingQty = Math.max(0, (Number(qty) || 0) - stockInfo.bookedForThisSO);
       if (lockRemainingQty <= 0) {
-        sourceType = stockInfo.bookedLocation === '8D01' ? 'reserve_8d01' : 'reserve_1021';
+        sourceType = _soSrcForLoc(stockInfo.bookedLocation || '1021');
         reserveDate = stockInfo.reserveDate || reserveDate;
         reserveExpiryDate = stockInfo.bookingExpiryDate || reserveExpiryDate;
       }
@@ -2603,8 +2622,9 @@ function _soItemRowHtml(idx, model, qty, price, sku, item, so) {
   }
   var isPartialLock = realLock && lockRemainingQty > 0;
   var realLockLabel = realLock ? (realLock.bookedLocation || '1021') + ' ' + stockLocationName(realLock.bookedLocation || '1021') : '';
-  var srcOptions = Object.keys(SO_ITEM_SOURCE_TYPES).map(function(k) {
-    return '<option value="' + k + '"' + (k === sourceType ? ' selected' : '') + '>' + SO_ITEM_SOURCE_TYPES[k].label + '</option>';
+  var srcTypes = _soItemSourceTypes();
+  var srcOptions = Object.keys(srcTypes).map(function(k) {
+    return '<option value="' + k + '"' + (k === sourceType ? ' selected' : '') + '>' + srcTypes[k].label + '</option>';
   }).join('');
   var h = '<div style="border:1px solid var(--border);border-radius:8px;padding:6px;margin-bottom:6px" id="soIR_' + idx + '">';
   h += '<div style="display:flex;gap:6px;align-items:center">' +
@@ -2657,7 +2677,7 @@ function _soItemRowHtml(idx, model, qty, price, sku, item, so) {
     '</div>';
   // เต็มล็อก (full lock) ไม่ต้องโชว์กล่องนี้ซ้ำ เพราะกล่อง ① ด้านบนมีช่องแก้วันจอง+ปุ่มเลื่อนของ lot จริงให้แล้ว
   // (โชว์ซ้ำจะดูเหมือนมี 2 ช่องแก้วันที่คนละที่สำหรับ lot เดียวกัน)
-  var resDisplay = ((sourceType === 'reserve_1021' || sourceType === 'reserve_8d01') && !(realLock && !isPartialLock)) ? 'flex' : 'none';
+  var resDisplay = (_soIsReserveSrc(sourceType) && !(realLock && !isPartialLock)) ? 'flex' : 'none';
   if (!(realLock && !isPartialLock)) {
     h += '<div id="soI_res_' + idx + '" style="display:' + resDisplay + ';gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap">' +
       '<input class="inp" type="date" style="flex:1;min-width:110px" placeholder="จองวันที่" title="จองวันที่ (ไม่บังคับ)" value="' + sanitize(reserveDate || '') + '" id="soI_resDate_' + idx + '">' +
@@ -2675,7 +2695,7 @@ function _soItemSourceChanged(idx) {
   var restockBox = document.getElementById('soI_restock_' + idx);
   if (!sel) return;
   if (prpoBox) prpoBox.style.display = sel.value === 'pr_po' ? 'flex' : 'none';
-  if (resBox) resBox.style.display = (sel.value === 'reserve_1021' || sel.value === 'reserve_8d01') ? 'flex' : 'none';
+  if (resBox) resBox.style.display = _soIsReserveSrc(sel.value) ? 'flex' : 'none';
   if (restockBox) restockBox.style.display = sel.value === 'restock' ? 'flex' : 'none';
 }
 
@@ -2693,7 +2713,7 @@ function _soReadItemSourceFields(row) {
   } else if (out.sourceType === 'restock') {
     var restockExpEl = row.querySelector('[id^="soI_restockExp_"]');
     out.restockExpectedDate = restockExpEl ? restockExpEl.value : '';
-  } else if (out.sourceType === 'reserve_1021' || out.sourceType === 'reserve_8d01') {
+  } else if (_soIsReserveSrc(out.sourceType)) {
     var resDateEl = row.querySelector('[id^="soI_resDate_"]');
     var resExpEl = row.querySelector('[id^="soI_resExp_"]');
     // เพิ่งเลือกจองครั้งแรก (ยังไม่มีวันจอง) — เซ็ตเป็นวันนี้ให้เลยอัตโนมัติ ไม่ต้องให้ผู้ใช้กรอกเอง
@@ -2730,7 +2750,7 @@ function showSOItemStatusM(soId, idx) {
       realLock = stockInfo;
       lockRemainingQty = Math.max(0, (Number(it.qty) || 0) - stockInfo.bookedForThisSO);
       if (lockRemainingQty <= 0) {
-        sourceType = stockInfo.bookedLocation === '8D01' ? 'reserve_8d01' : 'reserve_1021';
+        sourceType = _soSrcForLoc(stockInfo.bookedLocation || '1021');
         reserveDate = stockInfo.reserveDate || reserveDate;
         reserveExpiryDate = stockInfo.bookingExpiryDate || reserveExpiryDate;
       }
@@ -2738,8 +2758,9 @@ function showSOItemStatusM(soId, idx) {
   }
   var isPartialLock = realLock && lockRemainingQty > 0;
   var realLockLabel = realLock ? (realLock.bookedLocation || '1021') + ' ' + stockLocationName(realLock.bookedLocation || '1021') : '';
-  var srcOptions = Object.keys(SO_ITEM_SOURCE_TYPES).map(function(k) {
-    return '<option value="' + k + '"' + (k === sourceType ? ' selected' : '') + '>' + SO_ITEM_SOURCE_TYPES[k].label + '</option>';
+  var srcTypes = _soItemSourceTypes();
+  var srcOptions = Object.keys(srcTypes).map(function(k) {
+    return '<option value="' + k + '"' + (k === sourceType ? ' selected' : '') + '>' + srcTypes[k].label + '</option>';
   }).join('');
   var body = '<div style="font-size:12px;margin-bottom:8px"><b>' + sanitize(it.model || '') + '</b> × ' + (it.qty||0) + '</div>';
   if (realLock) {
@@ -2772,7 +2793,7 @@ function showSOItemStatusM(soId, idx) {
     '<span class="hint" style="font-size:10px">สินค้า Run rate — รอรอบสั่งเข้า stock ปกติ ไม่ต้องเปิด PR/PO ต่อใบ</span>' +
     '</div>';
   // เต็มล็อก (full lock) ไม่ต้องโชว์กล่องนี้ซ้ำ เพราะกล่อง ① ด้านบนมีช่องแก้วันจอง+ปุ่มเลื่อนของ lot จริงให้แล้ว
-  var resDisplay = ((sourceType === 'reserve_1021' || sourceType === 'reserve_8d01') && !(realLock && !isPartialLock)) ? 'flex' : 'none';
+  var resDisplay = (_soIsReserveSrc(sourceType) && !(realLock && !isPartialLock)) ? 'flex' : 'none';
   if (!(realLock && !isPartialLock)) {
     body += '<div id="soI_res_qs" style="display:' + resDisplay + ';gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap">' +
       '<input class="inp" type="date" style="flex:1;min-width:110px" title="จองวันที่" value="' + sanitize(reserveDate || '') + '" id="soI_resDate_qs">' +
@@ -2780,7 +2801,7 @@ function showSOItemStatusM(soId, idx) {
       '</div>';
   }
   if (!realLock && it.sku) {
-    body += '<div class="hint" style="font-size:10px;margin-top:6px">เลือก "จองจากคลัง 1021/8D01" แล้วบันทึก ถ้ายังไม่มีการจองจริงในคลัง ระบบจะเปิดหน้า "📦 จัดการคลัง" ให้ต่อเพื่อทำการจองจริงทันที</div>';
+    body += '<div class="hint" style="font-size:10px;margin-top:6px">เลือก "จองจากคลัง" แล้วบันทึก ถ้ายังไม่มีการจองจริงในคลัง ระบบจะเปิดหน้า "📦 จัดการคลัง" ให้ต่อเพื่อทำการจองจริงทันที</div>';
   }
   body += '<button class="btn bp btn-full" style="margin-top:10px" onclick="saveSOItemStatus(\'' + soId + '\',' + idx + ')">💾 บันทึกสถานะ</button>';
   openM('🏷️ อัปเดตสถานะ — ' + sanitize(it.model || ''), body);
@@ -2810,21 +2831,22 @@ function saveSOItemStatus(soId, idx) {
 
   var cfg = getConfig();
   var logs = (s.logs || []).slice();
-  var stLabel = SO_ITEM_SOURCE_TYPES[fields.sourceType] ? SO_ITEM_SOURCE_TYPES[fields.sourceType].label : '— ยังไม่ระบุ —';
+  var srcTypesLog = _soItemSourceTypes();
+  var stLabel = srcTypesLog[fields.sourceType] ? srcTypesLog[fields.sourceType].label : '— ยังไม่ระบุ —';
   logs.push({ date: _td(), action: '🏷️ อัปเดตสถานะสินค้า ' + (it.model || ''), note: stLabel, by: cfg.saleName || '' });
   var updatedSO = ST.update('salesOrders', soId, { items: items, quotationId: quotationId, updatedAt: new Date().toISOString(), logs: logs });
   if (typeof syncItemToFirebase === 'function') syncItemToFirebase('salesOrders', updatedSO);
   closeMForce();
   toast('💾 บันทึกสถานะแล้ว');
 
-  var needsRealStock = (fields.sourceType === 'reserve_1021' || fields.sourceType === 'reserve_8d01') && it.sku;
+  var needsRealStock = _soIsReserveSrc(fields.sourceType) && it.sku;
   var alreadyBooked = false;
   if (needsRealStock && typeof stockSOItemReadyInfo === 'function') {
     var info = stockSOItemReadyInfo(it.sku, it.qty, s);
     alreadyBooked = info && info.bookedForThisSO > 0;
   }
   if (needsRealStock && !alreadyBooked && typeof showStockAddLotM === 'function') {
-    showStockAddLotM(it.sku, fields.sourceType === 'reserve_1021' ? '1021' : '8D01', soId);
+    showStockAddLotM(it.sku, _soLocForSrc(fields.sourceType) || '1021', soId);
   } else {
     go('soDetail', { soId: soId });
   }
@@ -3159,14 +3181,14 @@ function saveSOItemsEdit(soId) {
   // ขาด/ต้อง PR/PO อยู่ (ดู [[so-item-self-declared-vs-real-lot-2026-10-25]])
   var needsRealStockItems = [];
   items.forEach(function(it, i) {
-    if (!it.sku || (it.sourceType !== 'reserve_1021' && it.sourceType !== 'reserve_8d01')) return;
+    if (!it.sku || !_soIsReserveSrc(it.sourceType)) return;
     var info = (typeof stockSOItemReadyInfo === 'function') ? stockSOItemReadyInfo(it.sku, it.qty, updatedSO) : null;
     if (!info || info.bookedForThisSO <= 0) needsRealStockItems.push({ idx: i, it: it });
   });
   if (needsRealStockItems.length === 1 && typeof showStockAddLotM === 'function') {
     toast('💾 บันทึกรายการสินค้าแล้ว — ไปจองคลังจริงให้ตรงกับที่ระบุไว้ต่อเลย');
     var one = needsRealStockItems[0].it;
-    showStockAddLotM(one.sku, one.sourceType === 'reserve_1021' ? '1021' : '8D01', soId);
+    showStockAddLotM(one.sku, _soLocForSrc(one.sourceType) || '1021', soId);
     return;
   }
   if (needsRealStockItems.length > 1) {
@@ -3201,9 +3223,10 @@ function showSOBulkExtendBookingM(soId) {
     }
     var deliveredForThisSO = info ? info.deliveredForThisSO : 0;
     var unbookedQty = Math.max(0, (Number(it.qty) || 0) - bookedForThisSO - deliveredForThisSO);
-    var selfDeclared = (it.sourceType === 'reserve_1021' && unbookedQty > 0) || it.sourceType === 'reserve_8d01';
+    var selfLocCode = _soLocForSrc(it.sourceType);
+    var selfDeclared = selfLocCode && (selfLocCode === '1021' ? unbookedQty > 0 : true);
     if (selfDeclared) {
-      rows.push({ kind: 'self', idx: idx, model: it.model || it.sku, qty: unbookedQty, expiry: it.reserveExpiryDate || '', location: it.sourceType === 'reserve_1021' ? '1021' : '8D01' });
+      rows.push({ kind: 'self', idx: idx, model: it.model || it.sku, qty: unbookedQty, expiry: it.reserveExpiryDate || '', location: _soLocForSrc(it.sourceType) || '1021' });
     }
   });
   if (!rows.length) { alert('SO นี้ไม่มีรายการที่จองคลังไว้ให้เลื่อน'); return; }
