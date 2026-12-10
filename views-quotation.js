@@ -222,7 +222,7 @@ function computeQuoteTotals(items, extraDiscounts, overallDiscountPct) {
   }
   var discountAmount = running * (Number(overallDiscountPct) || 0) / 100;
   var netAmount = running - discountAmount;
-  var vatAmount = netAmount * 7 / 100;
+  var vatAmount = Math.round(netAmount * 7 / 100 * 100) / 100;
   var totalAmount = netAmount + vatAmount;
   return {
     grossTotal: grossTotal, totalCost: totalCost, cashDiscountTotal: cashDiscountTotal,
