@@ -419,6 +419,9 @@ textarea{min-height:50px;resize:vertical}
 /* ใช้แทนกล่องเตือนสีอำพันแบบ ad-hoc ที่แต่ละไฟล์ทำเองซ้ำกันหลายจุด (มุมโค้ง/padding ไม่ตรงกัน) */
 .warn-box{background:rgba(251,191,36,.1);border:1px solid rgba(251,191,36,.3);border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:12px;color:#fbbf24}
 .bad-box{background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.3);border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:12px;color:#f87171}
+/* ช่อง Serial ต่อรายการในฟอร์มสร้าง SO — โผล่เฉพาะตอนเปิดสวิตช์ "บันทึกย้อนหลัง" (ดู _soBackdatedToggle ใน views-so.js) */
+.soI-sn-row{display:none;margin-top:4px}
+#soN_items.bk-mode .soI-sn-row{display:block}
 
 /* === Progress Ring (SVG conic) — ใช้แทน progress bar ในจุดที่อยากให้ดูเป็นเกมมากขึ้น === */
 .progress-ring{position:relative;display:inline-flex;align-items:center;justify-content:center}

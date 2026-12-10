@@ -1804,6 +1804,25 @@ function showCreateSOModal(opts) {
   var html = '<div style="display:flex;flex-direction:column;gap:10px">';
   html += (typeof _pendingLinkGuidelineHtml === 'function') ? _pendingLinkGuidelineHtml() : '';
 
+  // สวิตช์ "บันทึกย้อนหลัง" — ใช้เมื่อสั่งของและส่งให้ลูกค้าไปแล้วจริงก่อนมาบันทึกในระบบ เปิดแล้วจะ
+  // สร้าง SO นี้พร้อมบันทึกส่งมอบครบทุกรายการที่ผูก SKU ในคลิกเดียว (ดู saveCreateSO) ไม่ตัดสต็อกจริง — ใช้
+  // เส้นทางเดียวกับปุ่ม "ส่งทั้ง PO ไม่สนสต็อก" (stockDeliverSOItemBackdated ใน soRecordShipmentRound)
+  html += '<div class="fm-group" id="soN_bkBox" style="background:var(--bg2);border-radius:8px;padding:10px 12px">' +
+    '<label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer">' +
+    '<input type="checkbox" id="soN_backdated" style="margin-top:3px" onchange="_soBackdatedToggle(this.checked)">' +
+    '<span><b style="font-size:.82rem">🕗 บันทึกย้อนหลัง — สั่งและส่งมอบไปแล้วทั้งหมด</b>' +
+    '<div class="hint" style="font-size:10px;margin-top:2px">ใช้เมื่อสั่งของและส่งให้ลูกค้าไปแล้วจริง — จะบันทึกว่าส่งครบทุกรายการที่ผูก SKU ทันทีพร้อมกับสร้าง SO นี้ ไม่ตัดสต็อกจริง (เหมือนปุ่ม "ส่งทั้ง PO ไม่สนสต็อก")</div></span>' +
+    '</label>' +
+    '<div id="soN_bkFields" style="display:none;margin-top:10px;padding-top:10px;border-top:1px dashed var(--border)">' +
+    '<div style="display:flex;gap:8px">' +
+    '<div style="flex:1"><label class="lbl">DO Number</label><input id="soN_bk_do" class="inp" value="' + sanitize(_soNextDONum()) + '"></div>' +
+    '<div style="flex:1"><label class="lbl">Invoice Number</label><input id="soN_bk_inv" class="inp" value="' + sanitize(_soNextNum('INV')) + '"></div>' +
+    '</div>' +
+    '<div style="margin-top:8px"><label class="lbl">📅 Invoice Date</label><input id="soN_bk_invDate" class="inp" type="date" value="' + _td() + '"></div>' +
+    '<div style="margin-top:8px"><label class="lbl">หมายเหตุการส่งมอบ</label><input id="soN_bk_note" class="inp" placeholder="ไม่บังคับ"></div>' +
+    '<div class="hint" style="font-size:10px;margin-top:6px">🔢 ใส่ Serial ของแต่ละรายการได้ที่ช่องใต้รายการสินค้าด้านล่าง (โผล่ขึ้นมาเองหลังเปิดสวิตช์นี้)</div>' +
+    '</div></div>';
+
   // SO number + type
   html += '<div style="display:flex;gap:8px">';
   html += '<div style="flex:1"><label class="lbl">SO Number</label><input id="soN_soNumber" class="inp" value="' + _soNextNum('SO') + '"></div>';
@@ -1885,7 +1904,7 @@ function showCreateSOModal(opts) {
     '<div id="soN_stockCheck" style="margin-top:8px"></div></div>';
 
   html += '<div><label class="lbl">หมายเหตุ</label><textarea id="soN_note" class="inp" rows="2" placeholder="หมายเหตุเพิ่มเติม..."></textarea></div>';
-  html += '<button class="btn bp" onclick="saveCreateSO()">💾 สร้าง SO</button></div>';
+  html += '<button class="btn bp" id="soN_saveBtn" onclick="saveCreateSO()">💾 สร้าง SO</button></div>';
 
   openM('➕ สร้าง Sales Order', html);
   // ถ้ามาจาก "สร้าง SO จากใบเสนอราคา" อยู่แล้ว รายการเริ่มต้น = รายการของใบเสนอราคานั้น เก็บไว้เทียบตอนบันทึกว่าแก้ไปไหม
@@ -1894,6 +1913,17 @@ function showCreateSOModal(opts) {
   _soProjIdNote();
   _soRunrateProjIdDirty = false;
   if (preRunrate) _soRRPick(preRunrate.id);
+}
+
+// เปิด/ปิดสวิตช์ "บันทึกย้อนหลัง" ในฟอร์มสร้าง SO — โชว์ช่อง DO/Invoice/วันที่ + ช่อง Serial ใต้แต่ละ
+// รายการสินค้า (ควบคุมด้วย CSS ผ่าน class "bk-mode" บน #soN_items ดู style.css) แล้วเปลี่ยนข้อความปุ่มบันทึก
+function _soBackdatedToggle(on) {
+  var fields = document.getElementById('soN_bkFields');
+  if (fields) fields.style.display = on ? 'block' : 'none';
+  var wrap = document.getElementById('soN_items');
+  if (wrap) wrap.classList.toggle('bk-mode', on);
+  var btn = document.getElementById('soN_saveBtn');
+  if (btn) btn.textContent = on ? '💾 สร้าง SO + บันทึกส่งมอบครบ (ย้อนหลัง)' : '💾 สร้าง SO';
 }
 
 // รายชื่อใบเสนอราคาที่ตรงกับ dealer/project ที่เลือกในฟอร์มสร้าง SO — มี pipelineId ก็กรองด้วย pipeline ก่อน (แม่นกว่า) ไม่งั้นกรองแค่ dealer
@@ -2583,6 +2613,11 @@ function _soItemRowHtml(idx, model, qty, price, sku, item, so) {
     '<input class="inp" type="number" style="width:58px" placeholder="จำนวน" value="' + (qty||1) + '" id="soI_q_' + idx + '" min="1">' +
     '<input class="inp js-money" type="text" inputmode="decimal" style="width:95px" placeholder="ราคา/หน่วย" value="' + (price ? nmI(price) : '') + '" id="soI_p_' + idx + '">' +
     '<button class="btn bd bsm" onclick="this.closest(\'[id^=soIR_]\').remove()">✕</button></div>';
+  // ช่อง Serial ของรายการนี้ — ซ่อนไว้ด้วย CSS (.soI-sn-row) จนกว่า #soN_items จะมี class "bk-mode" (เปิดสวิตช์
+  // "บันทึกย้อนหลัง" ในฟอร์มสร้าง SO เท่านั้น — ดู _soBackdatedToggle) หน้าอื่นที่ใช้ _soItemRowHtml ร่วมกัน
+  // (เช่น แก้ไขรายการสินค้า) จะไม่มี class นี้ ช่องนี้จึงซ่อนอยู่เสมอและไม่ถูกอ่านค่า
+  h += '<div class="soI-sn-row" id="soI_snRow_' + idx + '">' +
+    '<input class="inp" id="soI_sn_' + idx + '" style="font-family:monospace;font-size:11px" placeholder="🔢 Serial ของรายการนี้ (ถ้ามี ไม่บังคับ) คั่นด้วยเว้นวรรค/คอมมา"></div>';
   // ราคาที่เติมให้แถวนี้หักส่วนลดเงินสดต่อรายการจากใบเสนอราคาไปแล้ว (ดู _soQuoteDiscountedItems) — โชว์ % และ
   // ราคาเดิมก่อนหักไว้ให้เห็นตรงนี้เลย ไม่งั้นดูจากฟอร์มนี้อย่างเดียวจะไม่รู้ว่าราคาลดไปแล้วเท่าไหร่ (เห็นแค่ยอดสุทธิ)
   if (Number(item.cashDiscountPercent) > 0) {
@@ -2942,13 +2977,18 @@ function saveCreateSO() {
   if (!dealerId) { alert('กรุณาเลือก Dealer'); return; }
 
   var items = [];
+  // เก็บข้อความ Serial ดิบของแต่ละรายการคู่กันไว้แยกต่างหาก (ไม่ใส่ลงใน items[] ตรงๆ) กันไม่ให้ฟิลด์ชั่วคราว
+  // นี้หลุดไปบันทึกถาวรปนกับ obj.items — ใช้เฉพาะตอนโหมด "บันทึกย้อนหลัง" เพื่อส่งต่อให้ soRecordShipmentRound
+  var bkSerialsRawList = [];
   document.querySelectorAll('#soN_items > div[id^="soIR_"]').forEach(function(row){
     var mEl = row.querySelector('[id^="soI_m_"]');
     var qEl = row.querySelector('[id^="soI_q_"]');
     var pEl = row.querySelector('[id^="soI_p_"]');
     var skuEl = row.querySelector('[id^="soI_sku_"]');
+    var snEl = row.querySelector('[id^="soI_sn_"]');
     if (!mEl || !mEl.value.trim()) return;
     items.push(Object.assign({ model: mEl.value.trim(), sku: skuEl ? skuEl.value.trim() : '', qty: Number(qEl.value)||1, unitPrice: parseNum(pEl.value)||0, serials:[] }, _soReadItemSourceFields(row)));
+    bkSerialsRawList.push(snEl ? snEl.value : '');
   });
   if (!items.length) { alert('กรุณาใส่รายการสินค้าอย่างน้อย 1 รายการ'); return; }
 
@@ -3024,8 +3064,33 @@ function saveCreateSO() {
   if (typeof syncItemToFirebase === 'function') syncItemToFirebase('salesOrders', saved);
   if (typeof addAuditLog === 'function') addAuditLog('create_so', 'salesOrder', saved.id, soNumber, dealerId, obj.dealerName);
   if (typeof resolveTaskPendingLink === 'function') resolveTaskPendingLink('so', saved.id, saved.soNumber);
-  closeMForce();
-  toast('✅ สร้าง SO เรียบร้อย');
+
+  // โหมด "บันทึกย้อนหลัง" — บันทึกว่าส่งมอบครบทุกรายการที่ผูก SKU ไว้ทันทีในขั้นตอนเดียวกับสร้าง SO (ไม่ตัด
+  // สต็อกจริง เดินทางเดียวกับปุ่ม "ส่งทั้ง PO ไม่สนสต็อก" — ดู stockDeliverSOItemBackdated) รายการที่ยังไม่ผูก
+  // SKU ข้ามไปเฉยๆ เพราะระบบติดตามคลัง/การส่งมอบผูกกับ SKU เท่านั้น (เหมือนหน้าบันทึกส่งมอบปกติ)
+  var isBackdated = !!((document.getElementById('soN_backdated') || {}).checked);
+  if (isBackdated) {
+    var roundItems = [];
+    items.forEach(function(it, i) {
+      if (!it.sku || !(it.qty > 0)) return;
+      var serials = (typeof _splitSerialTokens === 'function') ? _splitSerialTokens(bkSerialsRawList[i] || '') : [];
+      roundItems.push({ sku: it.sku, qtyShortage: it.qty, serials: serials });
+    });
+    if (roundItems.length) {
+      var bkDo = (document.getElementById('soN_bk_do') || {}).value || '';
+      var bkInv = (document.getElementById('soN_bk_inv') || {}).value || '';
+      var bkInvDate = (document.getElementById('soN_bk_invDate') || {}).value || '';
+      var bkNote = (document.getElementById('soN_bk_note') || {}).value || '';
+      soRecordShipmentRound(saved.id, roundItems, bkDo, bkInv, bkInvDate, bkNote);
+      if (roundItems.length < items.length) toast('⚠️ มี ' + (items.length - roundItems.length) + ' รายการที่ยังไม่ผูก SKU — สร้าง SO ไว้แล้ว แต่ยังไม่ถูกบันทึกว่าส่งมอบ', true);
+    } else {
+      closeMForce();
+      toast('✅ สร้าง SO เรียบร้อย — ยังไม่มีรายการที่ผูก SKU ให้บันทึกส่งมอบอัตโนมัติ');
+    }
+  } else {
+    closeMForce();
+    toast('✅ สร้าง SO เรียบร้อย');
+  }
   go('soDetail', { soId: saved.id });
 }
 
