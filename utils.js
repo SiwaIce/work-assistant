@@ -48,6 +48,13 @@ function ensureExcelJS() {
   if (typeof ExcelJS !== 'undefined') return Promise.resolve();
   return _loadScriptOnce('exceljs', 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js');
 }
+// นำเข้า PDF ใบกำกับภาษี (views-pdfimport.js) — โหลดเฉพาะตอนกดใช้ฟีเจอร์นำเข้า PDF เท่านั้น
+function ensurePdfJs() {
+  if (typeof pdfjsLib !== 'undefined') return Promise.resolve();
+  return _loadScriptOnce('pdfjs', 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js').then(function() {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+  });
+}
 function ensureJexcel() {
   if (typeof jexcel !== 'undefined') return Promise.resolve();
   // jexcel ต้องมี jsuites โหลดก่อนเสมอ (เป็น dependency ของ UI widget) — โหลด CSS คู่กันไปพร้อมกัน ไม่ต้องรอ

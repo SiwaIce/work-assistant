@@ -1226,6 +1226,7 @@ function rSalesOrders(el) {
     '<button class="btn bsm' + (soViewMode==='table'?' bp':'') + '" style="border-radius:0" onclick="soViewMode=\'table\';render()">📋 Table</button>' +
     '</div>' +
     '<button class="btn ' + (soSelectMode ? 'bd' : 'bo') + '" onclick="toggleSOSelectMode()">☑️ ' + (soSelectMode ? 'ยกเลิก' : 'เลือก') + '</button>' +
+    '<button class="btn bo" onclick="showPdfImportModal()" title="นำเข้าใบกำกับภาษี/invoice PDF เพื่อสร้าง SO พร้อมบันทึกส่งมอบย้อนหลังให้อัตโนมัติ">📄 นำเข้าจาก PDF</button>' +
     '<button class="btn bp" onclick="showCreateSOModal({})">➕ สร้าง SO</button></div></div>';
 
   // ใช้ class .stat-good/.stat-warn/.stat-bad/.stat-info (มีอยู่แล้วใน style.css พร้อม Light Theme override)
@@ -1667,7 +1668,12 @@ function rSODetail(el) {
     html += '<div class="card" style="margin-bottom:12px;padding:18px">';
     html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:6px">';
     html += '<h3 style="margin:0;font-size:15px">🚚 การส่งมอบ</h3>';
-    if (!shipProg.allDelivered) html += '<button class="btn bp bsm" onclick="showSORecordShipmentModal(\'' + s.id + '\')">📦 บันทึกการส่งมอบรอบนี้</button>';
+    if (!shipProg.allDelivered) {
+      html += '<div style="display:flex;gap:6px;flex-wrap:wrap">';
+      html += '<button class="btn bp bsm" onclick="showSORecordShipmentModal(\'' + s.id + '\')">📦 บันทึกการส่งมอบรอบนี้</button>';
+      html += '<button class="btn bo bsm" onclick="showPdfImportModalForSO(\'' + s.id + '\')" title="นำเข้าใบกำกับภาษี/invoice PDF เพื่อบันทึกส่งมอบรอบนี้ให้อัตโนมัติ">📄 นำเข้าจาก PDF</button>';
+      html += '</div>';
+    }
     html += '</div>';
     html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">';
     html += '<thead><tr style="background:var(--bg2);text-align:left">' +
@@ -1837,7 +1843,7 @@ function showCreateSOModal(opts) {
   // (ดู _soDealerNameChanged) พิมพ์ชื่อใหม่ที่ไม่มีในระบบก็ปล่อยไว้ — ตอนกด "สร้าง SO" จะถามว่าต้องการสร้าง
   // Dealer ใหม่ไหม (level Other ไว้ก่อน)
   html += '<div class="ac-wrap"><label class="lbl">Dealer *</label>' +
-    '<input id="soN_dealerName" class="inp" autocomplete="off" placeholder="พิมพ์ชื่อ Dealer..." value="' + sanitize(preDealer ? preDealer.name : '') + '" oninput="_soDealerNameChanged(this.value);_soDealerSearch(this.value)" onfocus="_soDealerSearch(this.value)" onchange="_soDealerNameChanged(this.value)">' +
+    '<input id="soN_dealerName" class="inp" autocomplete="off" placeholder="พิมพ์ชื่อ Dealer..." value="' + sanitize(preDealer ? preDealer.name : (opts.dealerName || '')) + '" oninput="_soDealerNameChanged(this.value);_soDealerSearch(this.value)" onfocus="_soDealerSearch(this.value)" onchange="_soDealerNameChanged(this.value)">' +
     '<div id="soN_dealerAcMenu"></div>' +
     '<input type="hidden" id="soN_dealerId" value="' + sanitize(preDealerId) + '"></div>';
 
