@@ -118,7 +118,9 @@ function _pdfiParseInvoice(lines) {
   var mInvDate  = findLine(/วันที่\/Date\s+(\d{2}\/\d{2}\/\d{4})/);
   var mDue      = findLine(/Due date\s+(\d{2}\/\d{2}\/\d{4})/);
   var mSoDo     = findLine(/SO No\.\/DO No\.\s+(\S+)\/(\S+)/);
-  var mPo       = findLine(/PO No\.\s+(\S+)/);
+  // PO No. อาจว่างเปล่า (ไม่อ้างอิง PO ของลูกค้า) แล้วตามด้วย "Credit Rep." ติดกันทันทีบนบรรทัดเดียวกัน — ใช้
+  // (.*?) ไม่ใช่ (.+?) ไม่งั้นจับคำว่า "Credit" (คำแรกของป้ายถัดไป) มาเป็นเลข PO ผิดๆ เวลา PO ว่าง
+  var mPo       = findLine(/PO No\.\s+(.*?)\s*(?:Credit Rep\.|$)/);
   var mCustCode = findLine(/Customer Code\s+(\S+)/);
   var mDealer   = findLine(/ชื่อ\/Name\s+(.+?)\s+(?:\d[\d\-]{7,}|วันที่\/Date)/);
   var mTaxId    = findLine(/Tax ID\.\s+(\S+)/);
@@ -143,14 +145,22 @@ function _pdfiParseInvoice(lines) {
     if (m2 && items.length) items[items.length - 1].serials = _splitSerialTokens(m2[1]);
   });
 
+  // SO ขึ้นต้นด้วย "12", DO ขึ้นต้นด้วย "13" เสมอในระบบนี้ (ไม่ใช่ตำแหน่งซ้าย/ขวาของ "SO No./DO No. A/B")
+  // — จับคู่ด้วยเลขนำหน้าก่อน เผื่อไฟล์ไหนสลับตำแหน่งกัน ไม่เจอเลขนำหน้าที่ตรงค่อย fallback ตามตำแหน่งเดิม
+  var soDoNums = mSoDo ? [mSoDo[1], mSoDo[2]] : [];
+  function pickByPrefix(nums, prefix, fallbackIdx) {
+    for (var i = 0; i < nums.length; i++) { if (nums[i] && nums[i].indexOf(prefix) === 0) return nums[i]; }
+    return nums[fallbackIdx] || '';
+  }
+
   return {
     invoiceNo: mInvNo ? mInvNo[1] : '',
     invoiceDate: mInvDate ? mInvDate[1] : '',
     invoiceDateIso: mInvDate ? toIsoDate(mInvDate[1]) : '',
     dueDate: mDue ? mDue[1] : '',
-    soNoRaw: mSoDo ? mSoDo[1] : '',
-    doNoRaw: mSoDo ? mSoDo[2] : '',
-    poNo: mPo ? mPo[1] : '',
+    soNoRaw: pickByPrefix(soDoNums, '12', 0),
+    doNoRaw: pickByPrefix(soDoNums, '13', 1),
+    poNo: mPo ? mPo[1].trim() : '',
     customerCode: mCustCode ? mCustCode[1] : '',
     dealerName: mDealer ? mDealer[1].trim() : '',
     taxId: mTaxId ? mTaxId[1] : '',
@@ -165,6 +175,12 @@ function _pdfiNormName(s) { return (s || '').replace(/\s+/g, '').toLowerCase(); 
 
 function _pdfiFindDealerMatch(parsed) {
   var dealers = ST.getAll('dealers');
+  // Customer Code ในใบกำกับภาษี = SIS Code ของ Dealer ในระบบนี้ (เลขเฉพาะตัวต่อ Dealer ของผู้ขายรายนี้)
+  // แม่นกว่า Tax ID/ชื่อเพราะไม่มีทางซ้ำข้าม Dealer เลย เช็คก่อนเป็นอันดับแรก
+  if (parsed.customerCode) {
+    var bySis = dealers.filter(function(d) { return d.sisCode && d.sisCode.trim().toLowerCase() === parsed.customerCode.trim().toLowerCase(); })[0];
+    if (bySis) return bySis;
+  }
   if (parsed.taxId) {
     var byTax = dealers.filter(function(d) { return d.taxId && d.taxId.replace(/\D/g, '') === parsed.taxId.replace(/\D/g, ''); })[0];
     if (byTax) return byTax;
@@ -321,6 +337,7 @@ function _pdfiOpenCreateSOWithPreset(parsed, dealerMatch) {
 
 // เปิดสวิตช์ "บันทึกย้อนหลัง" ของฟอร์มสร้าง SO ให้เอง แล้วกรอก DO/Invoice/วันที่/Serial ต่อรายการให้ทันที
 function _pdfiFillBackdatedFields(parsed, presetItems) {
+  var soNumEl = document.getElementById('soN_soNumber'); if (soNumEl && parsed.soNoRaw) soNumEl.value = parsed.soNoRaw;
   var chk = document.getElementById('soN_backdated');
   if (chk) { chk.checked = true; _soBackdatedToggle(true); }
   var doEl = document.getElementById('soN_bk_do'); if (doEl && parsed.doNoRaw) doEl.value = parsed.doNoRaw;
