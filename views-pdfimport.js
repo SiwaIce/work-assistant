@@ -128,7 +128,12 @@ function _pdfiParseInvoice(lines) {
 
   var itemRe = /^(\d+)\s+(\S+)\s+(.+?)\s+(\d+)\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s*$/;
   var snRe = /^SN:\s*(.+)$/i;
+  // บรรทัดที่เป็น SN ต่อเนื่อง (ล้นจากบรรทัด "SN:" บรรทัดแรกเวลามี serial จำนวนมากจนไม่พอความกว้างบรรทัดเดียว
+  // — เจอจริงกับใบที่มี SN 10 ตัว/รายการแต่ดึงมาได้แค่ 3) ไม่มีคำว่า "SN:" นำหน้าแล้ว เป็นแค่ token serial คั่น
+  // ด้วยเว้นวรรคล้วนๆ
+  var snContRe = /^[A-Za-z0-9][A-Za-z0-9\-]{3,}(\s+[A-Za-z0-9][A-Za-z0-9\-]{3,})*$/;
   var items = [];
+  var collectingSerials = false;
   lines.forEach(function(l) {
     var m = itemRe.exec(l);
     if (m) {
@@ -139,10 +144,20 @@ function _pdfiParseInvoice(lines) {
         amount: parseFloat(m[6].replace(/,/g, '')) || 0,
         serials: []
       });
+      collectingSerials = false;
       return;
     }
     var m2 = snRe.exec(l);
-    if (m2 && items.length) items[items.length - 1].serials = _splitSerialTokens(m2[1]);
+    if (m2 && items.length) {
+      items[items.length - 1].serials = items[items.length - 1].serials.concat(_splitSerialTokens(m2[1]));
+      collectingSerials = true;
+      return;
+    }
+    if (collectingSerials && items.length && snContRe.test(l)) {
+      items[items.length - 1].serials = items[items.length - 1].serials.concat(_splitSerialTokens(l));
+      return;
+    }
+    collectingSerials = false;
   });
 
   // SO ขึ้นต้นด้วย "12", DO ขึ้นต้นด้วย "13" เสมอในระบบนี้ (ไม่ใช่ตำแหน่งซ้าย/ขวาของ "SO No./DO No. A/B")
