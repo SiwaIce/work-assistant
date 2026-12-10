@@ -892,7 +892,7 @@ function _soSummaryTableRows(s) {
     ]);
   });
   var total = _poTrackerSOTotal(s);
-  var vat = total * 7 / 100;
+  var vat = Math.round(total * 7 / 100 * 100) / 100;
   rows.push(['', '', '', 'ยอดรวม (ไม่รวม VAT)', nmI(total), '', '', '', '']);
   rows.push(['', '', '', 'VAT 7%', nmI(vat), '', '', '', '']);
   rows.push(['', '', '', 'ยอดรวม (รวม VAT)', nmI(total + vat), '', '', '', '']);
@@ -1648,13 +1648,13 @@ function rSODetail(el) {
     html += '</tr>';
   });
   if (!_gvHidden('so_price')) {
-    var _soVat = total * 7 / 100;
+    var _soVat = Math.round(total * 7 / 100 * 100) / 100;
     html += '<tr style="border-top:1px solid var(--border)"><td colspan="5" style="padding:6px 10px;text-align:right;color:var(--text2)">ยอดรวม (ไม่รวม VAT)</td>';
-    html += '<td style="padding:6px 10px;text-align:right;color:var(--text2)">' + fmtMoney(total) + '</td><td colspan="4"></td></tr>';
+    html += '<td style="padding:6px 10px;text-align:right;color:var(--text2)">' + nmI(total) + '</td><td colspan="4"></td></tr>';
     html += '<tr><td colspan="5" style="padding:6px 10px;text-align:right;color:var(--text2)">VAT 7%</td>';
-    html += '<td style="padding:6px 10px;text-align:right;color:var(--text2)">' + fmtMoney(_soVat) + '</td><td colspan="4"></td></tr>';
+    html += '<td style="padding:6px 10px;text-align:right;color:var(--text2)">' + nmI(_soVat) + '</td><td colspan="4"></td></tr>';
     html += '<tr style="font-weight:600;background:var(--bg2);border-top:1px solid var(--border)"><td colspan="5" style="padding:10px;text-align:right">รวมทั้งสิ้น (รวม VAT)</td>';
-    html += '<td style="padding:10px;text-align:right">' + fmtMoney(total + _soVat) + '</td><td colspan="4"></td></tr>';
+    html += '<td style="padding:10px;text-align:right">' + nmI(total + _soVat) + '</td><td colspan="4"></td></tr>';
   } else {
     html += '<tr style="font-weight:600;background:var(--bg2);border-top:1px solid var(--border)"><td colspan="5" style="padding:10px;text-align:right">รวมทั้งสิ้น</td>';
     html += '<td style="padding:10px;text-align:right">-</td><td colspan="4"></td></tr>';
@@ -2061,7 +2061,7 @@ function _soAutoCreateQuotation(fields, items) {
     return { name: it.model, sku: it.sku || '', quantity: it.qty, unitPrice: it.unitPrice, amount: (Number(it.qty) || 0) * (Number(it.unitPrice) || 0) };
   });
   var gross = quoteItems.reduce(function(s, it) { return s + (Number(it.amount) || 0); }, 0);
-  var vat = gross * 7 / 100;
+  var vat = Math.round(gross * 7 / 100 * 100) / 100;
   var cfg = getConfig();
   var newQuote = {
     id: 'qt_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
@@ -2156,7 +2156,7 @@ function _soSyncQuoteItems(quotationId, items, paymentTerm) {
     return { name: it.model, sku: it.sku || '', quantity: it.qty, unitPrice: it.unitPrice, amount: (Number(it.qty)||0) * (Number(it.unitPrice)||0) };
   });
   var gross = quoteItems.reduce(function(s, it) { return s + (Number(it.amount)||0); }, 0);
-  var vat = gross * 7 / 100;
+  var vat = Math.round(gross * 7 / 100 * 100) / 100;
   q.items = quoteItems;
   q.grossTotal = gross;
   q.cashDiscountTotal = 0;
