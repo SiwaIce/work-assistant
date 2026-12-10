@@ -248,6 +248,9 @@ function soUpdateShipmentRound(soId, roundId, fields) {
   shipments.forEach(function(sh, i) { if (sh.id === roundId) idx = i; });
   if (idx === -1) return;
   var oldItems = shipments[idx].items || [];
+  // ตัด Serial ส่วนเกินของรอบนี้ออกด้วยถ้าลดจำนวนลง (sku -> serials ใหม่ของ item นั้น) — กันไม่ให้ Serial ที่เกินกว่าจำนวนใหม่ของรอบนี้
+  // ไปเบียดตำแหน่งของรอบถัดไปใน flat list (ดู _soRoundItemSerialRange) จนโผล่เป็น "⚠️ ไม่ทราบรอบ" ตอนแก้ไข/เพิ่ม Serial ทีหลัง
+  var serialUpdatesBySku = {};
   if (fields.items) {
     var newItems = fields.items.map(function(ni) {
       var old = oldItems.filter(function(x) { return x.sku === ni.sku; })[0];
@@ -258,6 +261,13 @@ function soUpdateShipmentRound(soId, roundId, fields) {
       if (delta !== 0 && typeof stockAdjustSOItemDeliveredQty === 'function') {
         var productName = soItem ? soItem.model : (old ? old.model : ni.sku);
         stockAdjustSOItemDeliveredQty(ni.sku, productName, s, delta);
+      }
+      if (newQty < oldQty && soItem && typeof _soRoundItemSerialRange === 'function') {
+        var range = _soRoundItemSerialRange(soId, roundId, ni.sku);
+        if (range.found) {
+          var allSns = (typeof _soItemSerials === 'function') ? _soItemSerials(soItem) : (soItem.serials || []);
+          serialUpdatesBySku[ni.sku] = allSns.slice(0, range.start + newQty).concat(allSns.slice(range.start + range.qty));
+        }
       }
       // คงราคาที่ snapshot ไว้ของรอบนี้ (ไม่ดึงราคาปัจจุบันใหม่) กันแก้จำนวนแล้วมูลค่ารอบเก่ากลายเป็นราคาปัจจุบันผิดๆ — รอบเก่าที่ไม่มี unitPrice เก็บไว้เลย (ก่อนรองรับ) ค่อย fallback ราคาปัจจุบัน
       var price = (old && old.unitPrice != null) ? Number(old.unitPrice) || 0 : (soItem ? Number(soItem.unitPrice) || 0 : 0);
@@ -273,6 +283,16 @@ function soUpdateShipmentRound(soId, roundId, fields) {
     invoiceNumber: last.invoiceNumber || '',
     invoiceDate: last.invoiceDate || ''
   };
+  if (Object.keys(serialUpdatesBySku).length) {
+    update.items = (s.items || []).map(function(it) {
+      if (!serialUpdatesBySku[it.sku]) return it;
+      var clone = JSON.parse(JSON.stringify(it));
+      clone.serials = serialUpdatesBySku[it.sku];
+      delete clone.serialsReceived;
+      delete clone.serialsShipped;
+      return clone;
+    });
+  }
   // อัปเกรดสถานะ SO อัตโนมัติถ้าแก้จำนวนแล้วทำให้ส่งครบ/บางส่วนมากขึ้น (ตามแบบ soRecordShipmentRound) — ไม่ถอยสถานะอัตโนมัติแม้แก้ลดจำนวน กันพลาด
   if (fields.items) {
     var progress = soComputeShipmentProgress(Object.assign({}, s, update));
@@ -3659,7 +3679,8 @@ function resetSODeliveries(soId) {
 
 // ลบรอบส่งมอบเดียวที่บันทึกผิด (ไม่ต้องรีเซ็ตทั้งหมด) — คืนสต็อกของรอบนั้นกลับเป็น "เตรียมส่งมอบ" และปรับสถานะ SO ใหม่ตามรอบที่เหลือ
 // ถ้า SO อยู่สถานะ invoiced/closed แล้วจะไม่ไปแก้สถานะกลับให้ (เลยไปขั้นส่งมอบแล้ว ถือเป็นเรื่องบิล ไม่เกี่ยวกับการนับจำนวนส่งมอบอีก)
-// หมายเหตุ: ไม่ลบ Serial ของรอบนี้ให้อัตโนมัติ เพราะ Serial เก็บเป็น flat list ไม่แยกรอบจริง (ดู _soRoundItemSerialRange) ลบเองผ่าน "แก้ไข Serial" ถ้าจำเป็น
+// ลบ Serial ของรอบนี้ออกจาก flat list ด้วย (ตามตำแหน่งจริงจาก _soRoundItemSerialRange ก่อนลบรอบ) กันเหลือ Serial ค้างตำแหน่งเดิม
+// จนไปเบียดรอบหลังจากนี้ ทำให้ Serial ที่เพิ่ม/แก้ทีหลังกลายเป็น "⚠️ ไม่ทราบรอบ"
 function deleteSOShipmentRound(soId, roundId) {
   var s = ST.getOne('salesOrders', soId);
   if (!s) return;
@@ -3670,13 +3691,22 @@ function deleteSOShipmentRound(soId, roundId) {
   var sh = shipments[idx];
   var totalQty = (sh.items || []).reduce(function(sum, it) { return sum + (it.qty || 0); }, 0);
   var label = sh.invoiceNumber ? ('Invoice ' + sh.invoiceNumber) : (sh.date ? fD(sh.date) : 'รอบนี้');
-  if (!confirm('ลบรอบส่งมอบ ' + label + ' (' + totalQty + ' ชิ้น) ใช่หรือไม่?\nจะคืนสต็อกของรอบนี้กลับเป็น "เตรียมส่งมอบ" และลบ DO/Invoice ของรอบนี้ไป — Serial จะไม่ถูกลบอัตโนมัติ (ตรวจ/ลบเองถ้าจำเป็น)')) return;
+  if (!confirm('ลบรอบส่งมอบ ' + label + ' (' + totalQty + ' ชิ้น) ใช่หรือไม่?\nจะคืนสต็อกของรอบนี้กลับเป็น "เตรียมส่งมอบ" ลบ DO/Invoice ของรอบนี้ไป และลบ Serial ของรอบนี้ออกจากรายการด้วย')) return;
 
+  var serialUpdatesBySku = {};
   (sh.items || []).forEach(function(it) {
     if (it.sku && it.qty && typeof stockAdjustSOItemDeliveredQty === 'function') {
       var soItem = (s.items || []).filter(function(x) { return x.sku === it.sku; })[0];
       var productName = soItem ? soItem.model : (it.model || it.sku);
       stockAdjustSOItemDeliveredQty(it.sku, productName, s, -(it.qty || 0));
+    }
+    if (it.sku && typeof _soRoundItemSerialRange === 'function') {
+      var soItem2 = (s.items || []).filter(function(x) { return x.sku === it.sku; })[0];
+      var range = _soRoundItemSerialRange(soId, roundId, it.sku);
+      if (soItem2 && range.found) {
+        var allSns = (typeof _soItemSerials === 'function') ? _soItemSerials(soItem2) : (soItem2.serials || []);
+        serialUpdatesBySku[it.sku] = allSns.slice(0, range.start).concat(allSns.slice(range.start + range.qty));
+      }
     }
   });
 
@@ -3686,6 +3716,16 @@ function deleteSOShipmentRound(soId, roundId) {
   update.doNumber = last ? (last.doNumber || '') : '';
   update.invoiceNumber = last ? (last.invoiceNumber || '') : '';
   update.invoiceDate = last ? (last.invoiceDate || '') : '';
+  if (Object.keys(serialUpdatesBySku).length) {
+    update.items = (s.items || []).map(function(it) {
+      if (!serialUpdatesBySku[it.sku]) return it;
+      var clone = JSON.parse(JSON.stringify(it));
+      clone.serials = serialUpdatesBySku[it.sku];
+      delete clone.serialsReceived;
+      delete clone.serialsShipped;
+      return clone;
+    });
+  }
 
   if (['so_open', 'partial_shipped', 'shipped'].indexOf(s.status) !== -1) {
     var progress = soComputeShipmentProgress(Object.assign({}, s, update));
