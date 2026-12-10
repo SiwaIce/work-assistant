@@ -965,6 +965,7 @@ function rPOTracker(el) {
   html += '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">';
   html += '<input class="inp" style="flex:1;min-width:160px" placeholder="🔍 ค้นหา PO / SO / Dealer" value="' + sanitize(poTrackerSearch) + '" oninput="poTrackerSearch=this.value;render()">';
   html += '<button class="btn bo" onclick="showCreateSOModal({})">➕ สร้าง PO/SO ใหม่</button>';
+  html += '<button class="btn bo" onclick="showPdfImportModal()" title="นำเข้าใบกำกับภาษี/invoice PDF เพื่อสร้าง SO พร้อมบันทึกส่งมอบย้อนหลังให้อัตโนมัติ">📄 นำเข้าจาก PDF</button>';
   html += '<button class="btn ' + (poTrackerSelectMode ? 'bd' : 'bo') + '" onclick="togglePOTrackerSelectMode()">☑️ ' + (poTrackerSelectMode ? 'ยกเลิก' : 'เลือก') + '</button>';
   html += '<button class="btn bo ov-trigger" onclick="event.stopPropagation();toggleOvMenu(this, _poTrackerMoreMenuHtml())">⋯ เพิ่มเติม</button>';
   html += '</div>';
