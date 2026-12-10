@@ -8,7 +8,7 @@
 // กลับต้องรอ network ก่อนเสมอ (ผู้ใช้แจ้ง 2026-09-21) — แลกมาด้วยโค้ดใหม่หลัง deploy อาจช้าไปหนึ่งรอบเปิดแอป
 // ก่อนแคชจะอัพเดตให้เอง (ไม่ต้องรอ user สั่งอะไรเพิ่ม)
 // ================================================================
-var CACHE_VERSION = 'dji-sales-v741';   // ⬅️ bump เลขนี้ทุกครั้งที่ deploy โค้ดใหม่ (v1 → v2 → v3 ...)
+var CACHE_VERSION = 'dji-sales-v742';   // ⬅️ bump เลขนี้ทุกครั้งที่ deploy โค้ดใหม่ (v1 → v2 → v3 ...)
 
 // app shell ที่จะ precache (relative path → ทำงานใต้ /work-assistant/)
 var APP_SHELL = [
@@ -42,6 +42,7 @@ var APP_SHELL = [
   './views-salesoverview.js',
   './views-salesanalytics.js',
   './views-so.js',
+  './views-pdfimport.js',
   './views-runrate.js',
   './views-djiledger.js',
   './views-worklist.js',
