@@ -378,6 +378,7 @@ function showDealerM(eid) {
     '<div class="fr"><div class="fg"><label>DJI Dealer</label><select id="fd_djid">' + optionsHTML(cfg.djiDealerTypes, d.djiDealer, '--') + '</select></div>' +
     '<div class="fg"><label>Term</label><select id="fd_term">' + optionsHTML(cfg.creditTerms, d.creditTerm, '--') + '</select></div></div>' +
     '<div class="fr"><div class="fg"><label>วงเงินเครดิต (฿)</label><input type="text" inputmode="decimal" class="js-money" id="fd_credit" value="' + nmI(d.creditLimit || '') + '"></div>' +
+    '<div class="fg"><label>จำนวนวันเครดิต <small style="color:var(--text2)">ใช้คำนวณวันครบกำหนดชำระของ Invoice</small></label><input type="number" min="0" id="fd_creditdays" value="' + (d.creditDays != null ? d.creditDays : '') + '" placeholder="เช่น 30"></div></div>' +
     '<div class="fg"><label>เป้ายอดขาย H1 (฿) <small style="color:var(--text2)">ม.ค.-มิ.ย.</small></label><input type="text" inputmode="decimal" class="js-money" id="fd_targeth1" oninput="_fdSyncTargetTotal()" value="' + nmI(d.targetH1 !== undefined ? d.targetH1 : Math.round((d.targetRevenue || 0) / 2)) + '"></div></div>' +
     '<div class="fr"><div class="fg"><label>เป้ายอดขาย H2 (฿) <small style="color:var(--text2)">ก.ค.-ธ.ค.</small></label><input type="text" inputmode="decimal" class="js-money" id="fd_targeth2" oninput="_fdSyncTargetTotal()" value="' + nmI(d.targetH2 !== undefined ? d.targetH2 : Math.round((d.targetRevenue || 0) / 2)) + '"></div>' +
     '<div class="fg"><label>เป้ารวมทั้งปี (฿) <small style="color:var(--text2)">= H1+H2 อัตโนมัติ</small></label><input type="text" id="fd_target_total" disabled value="' + nmI(d.targetRevenue || '') + '"></div></div>' +
@@ -436,6 +437,7 @@ async function saveDealer(eid) {
     djiDealer: document.getElementById('fd_djid').value,
     creditTerm: document.getElementById('fd_term').value,
     creditLimit: parseNum(document.getElementById('fd_credit').value),
+    creditDays: parseNum(document.getElementById('fd_creditdays').value) || 0,
     targetH1: parseNum(document.getElementById('fd_targeth1').value),
     targetH2: parseNum(document.getElementById('fd_targeth2').value),
     dockTargetH1: parseNum(document.getElementById('fd_docktargeth1').value),
