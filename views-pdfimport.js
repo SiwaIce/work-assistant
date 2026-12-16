@@ -173,6 +173,7 @@ function _pdfiParseInvoice(lines) {
     invoiceDate: mInvDate ? mInvDate[1] : '',
     invoiceDateIso: mInvDate ? toIsoDate(mInvDate[1]) : '',
     dueDate: mDue ? mDue[1] : '',
+    dueDateIso: mDue ? toIsoDate(mDue[1]) : '',
     soNoRaw: pickByPrefix(soDoNums, '12', 0),
     doNoRaw: pickByPrefix(soDoNums, '13', 1),
     poNo: mPo ? mPo[1].trim() : '',
@@ -358,6 +359,8 @@ function _pdfiFillBackdatedFields(parsed, presetItems) {
   var doEl = document.getElementById('soN_bk_do'); if (doEl && parsed.doNoRaw) doEl.value = parsed.doNoRaw;
   var invEl = document.getElementById('soN_bk_inv'); if (invEl && parsed.invoiceNo) invEl.value = parsed.invoiceNo;
   var dateEl = document.getElementById('soN_bk_invDate'); if (dateEl && parsed.invoiceDateIso) dateEl.value = parsed.invoiceDateIso;
+  var dueEl = document.getElementById('soN_bk_dueDate');
+  if (dueEl) dueEl.value = parsed.dueDateIso || (typeof _soSuggestPaymentDueDate === 'function' ? _soSuggestPaymentDueDate((document.getElementById('soN_dealerId') || {}).value, parsed.invoiceDateIso || '') : '');
   var noteEl = document.getElementById('soN_bk_note'); if (noteEl) noteEl.value = 'นำเข้าจาก PDF ใบกำกับภาษี ' + (parsed.invoiceNo || '');
   presetItems.forEach(function(it, idx) {
     var snEl = document.getElementById('soI_sn_' + idx);
@@ -382,6 +385,10 @@ function _pdfiShowSoRoundReview(soId, parsed) {
     '<div style="flex:1"><label class="lbl">เลขที่ DO</label><input id="pdfiR_do" class="inp" value="' + sanitize(parsed.doNoRaw || '') + '"></div>' +
     '<div style="flex:1"><label class="lbl">เลขที่ Invoice</label><input id="pdfiR_inv" class="inp" value="' + sanitize(parsed.invoiceNo || '') + '"></div></div>';
   html += '<div style="margin-top:8px"><label class="lbl">วันที่ Invoice</label><input id="pdfiR_invDate" class="inp" type="date" value="' + sanitize(parsed.invoiceDateIso || '') + '"></div>';
+  // parsed.dueDate เป็นรูปแบบ dd/mm/yyyy จากไฟล์ตรงๆ (ดู _pdfiParseInvoice) ต้องแปลงเป็น ISO ก่อนใส่ input type=date — ถ้าอ่านไม่ได้ fallback ไปใช้ค่าเสนอจาก dealer.creditDays แทน
+  var pdfiDueIso = parsed.dueDateIso || '';
+  var dueSuggest = pdfiDueIso || (typeof _soSuggestPaymentDueDate === 'function' ? _soSuggestPaymentDueDate(s.dealerId, parsed.invoiceDateIso || '') : '');
+  html += '<div style="margin-top:8px"><label class="lbl">วันครบกำหนดชำระ (Due Date)' + (pdfiDueIso ? ' <span style="color:#16a34a">✓ อ่านจาก PDF</span>' : '') + '</label><input id="pdfiR_dueDate" class="inp" type="date" value="' + sanitize(dueSuggest || '') + '"></div>';
   html += '<div style="margin-top:8px"><label class="lbl">หมายเหตุ</label><input id="pdfiR_note" class="inp" value="นำเข้าจาก PDF ใบกำกับภาษี ' + sanitize(parsed.invoiceNo || '') + '"></div>';
 
   html += '<div style="margin-top:14px"><label class="lbl">จับคู่รายการสินค้ากับ SO นี้</label><div id="pdfiR_items">';
@@ -454,9 +461,10 @@ function _pdfiCommitSoRound() {
   var doNo = (document.getElementById('pdfiR_do') || {}).value || '';
   var invNo = (document.getElementById('pdfiR_inv') || {}).value || '';
   var invDate = (document.getElementById('pdfiR_invDate') || {}).value || '';
+  var dueDate = (document.getElementById('pdfiR_dueDate') || {}).value || '';
   var note = (document.getElementById('pdfiR_note') || {}).value || '';
 
   _pdfiRoundSoId = null;
   _pdfiRoundParsed = null;
-  soRecordShipmentRound(soId, roundItems, doNo, invNo, invDate, note);
+  soRecordShipmentRound(soId, roundItems, doNo, invNo, invDate, note, dueDate);
 }

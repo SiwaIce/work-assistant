@@ -127,7 +127,9 @@ function _soMigrateLegacyShipment(s) {
   if (!s.doNumber && !s.invoiceNumber) return [];
   var legacy = [{
     id: 'legacy', date: s.invoiceDate || s.updatedAt || s.createdAt || '', doNumber: s.doNumber || '',
-    invoiceNumber: s.invoiceNumber || '', invoiceDate: s.invoiceDate || '', note: 'ย้ายจากข้อมูลเดิมก่อนรองรับแบ่งส่ง', items: []
+    invoiceNumber: s.invoiceNumber || '', invoiceDate: s.invoiceDate || '',
+    paymentDueDate: s.paymentDueDate || '', paid: !!s.paid, paidDate: s.paidDate || '',
+    note: 'ย้ายจากข้อมูลเดิมก่อนรองรับแบ่งส่ง', items: []
   }];
   ST.update('salesOrders', s.id, { shipments: legacy });
   return legacy;
@@ -157,8 +159,9 @@ function soAllShipmentRounds() {
     var shipments = _soMigrateLegacyShipment(s);
     shipments.forEach(function(sh) {
       out.push({
-        id: sh.id, soId: s.id, soNumber: s.soNumber, dealerName: s.dealerName,
+        id: sh.id, soId: s.id, soNumber: s.soNumber, dealerName: s.dealerName, dealerId: s.dealerId,
         date: sh.date, doNumber: sh.doNumber || '', invoiceNumber: sh.invoiceNumber || '', invoiceDate: sh.invoiceDate || '',
+        paymentDueDate: sh.paymentDueDate || '', paid: !!sh.paid, paidDate: sh.paidDate || '',
         note: sh.note || '', items: sh.items || [], soItems: s.items || []
       });
     });
@@ -281,7 +284,10 @@ function soUpdateShipmentRound(soId, roundId, fields) {
     shipments: shipments,
     doNumber: last.doNumber || '',
     invoiceNumber: last.invoiceNumber || '',
-    invoiceDate: last.invoiceDate || ''
+    invoiceDate: last.invoiceDate || '',
+    paymentDueDate: last.paymentDueDate || '',
+    paid: !!last.paid,
+    paidDate: last.paidDate || ''
   };
   if (Object.keys(serialUpdatesBySku).length) {
     update.items = (s.items || []).map(function(it) {
@@ -314,6 +320,14 @@ function soUpdateShipmentRound(soId, roundId, fields) {
   return updated;
 }
 
+// ทำเครื่องหมายว่ารอบ Invoice นี้ชำระแล้ว วันนี้ — ทางลัดจากปุ่มในรายละเอียด Invoice ไม่ต้องเปิด modal แก้ไขรอบ
+function markShipmentRoundPaid(soId, roundId) {
+  soUpdateShipmentRound(soId, roundId, { paid: true, paidDate: _td() });
+  toast('✅ บันทึกว่าชำระแล้ว');
+  if (typeof render === 'function') render();
+  if (typeof showInvoiceDetailModal === 'function') showInvoiceDetailModal(soId, roundId);
+}
+
 // ---------------------------------------------------------------- แก้ไขรอบส่งมอบ (จากหน้า Track Invoice)
 
 function showSOEditShipmentRoundModal(soId, roundId) {
@@ -344,6 +358,9 @@ function showSOEditShipmentRoundModal(soId, roundId) {
   html += '<div style="display:flex;gap:8px;margin-top:8px"><div style="flex:1"><label class="lbl">Invoice Date</label><input id="soEr_invDate" type="date" class="inp" value="' + sanitize(sh.invoiceDate || '') + '"></div>';
   html += '<div style="flex:1"><label class="lbl">หมายเหตุ</label><input id="soEr_note" class="inp" value="' + sanitize(sh.note || '') + '"></div></div>';
   html += '<div class="hint" style="margin-top:6px;font-size:11px">💡 ตั้งเลข Invoice ให้ตรงกับ Invoice ที่มีอยู่แล้ว เพื่อรวมรอบนี้เข้า Invoice เดียวกัน</div>';
+  html += '<div style="margin-top:10px"><label class="lbl">วันครบกำหนดชำระ (Due Date)</label><input id="soEr_dueDate" type="date" class="inp" value="' + sanitize(sh.paymentDueDate || '') + '"></div>';
+  html += '<div style="margin-top:8px"><label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer"><input type="checkbox" id="soEr_paid" ' + (sh.paid ? 'checked' : '') + ' onchange="document.getElementById(\'soEr_paidDateWrap\').style.display=this.checked?\'\':\'none\'"> ✅ ชำระแล้ว</label></div>';
+  html += '<div id="soEr_paidDateWrap" style="margin-top:6px;' + (sh.paid ? '' : 'display:none') + '"><label class="lbl">วันที่ชำระจริง</label><input id="soEr_paidDate" type="date" class="inp" value="' + sanitize(sh.paidDate || (sh.paid ? _td() : '')) + '"></div>';
   html += '<button class="btn bp btn-full" style="margin-top:12px" onclick="_saveSOEditShipmentRound(\'' + soId + '\',\'' + roundId + '\',' + items.length + ')">💾 บันทึก</button>';
   openM('✏️ แก้ไขข้อมูลรอบส่งมอบ', html);
 }
@@ -365,8 +382,13 @@ function showInvoiceDetailModal(soId, roundId) {
   html += '<div><div style="font-size:11px;color:var(--text2)">Invoice</div><div>' + (sh.invoiceNumber ? qcopyHtml(sh.invoiceNumber) : '-') + '</div></div>';
   html += '<div><div style="font-size:11px;color:var(--text2)">วันที่ Invoice</div><div>' + (sh.invoiceDate ? fD(sh.invoiceDate) : '-') + '</div></div>';
   html += '<div><div style="font-size:11px;color:var(--text2)">DO</div><div>' + (sh.doNumber ? qcopyHtml(sh.doNumber) : '-') + '</div></div>';
+  html += '<div><div style="font-size:11px;color:var(--text2)">ครบกำหนดชำระ</div><div>' + (sh.paymentDueDate ? fD(sh.paymentDueDate) : '-') + '</div></div>';
+  html += '<div><div style="font-size:11px;color:var(--text2)">สถานะชำระ</div><div>' + (sh.paid ? ('✅ ชำระแล้ว' + (sh.paidDate ? ' (' + fD(sh.paidDate) + ')' : '')) : (sh.paymentDueDate && sh.paymentDueDate < _td() ? '<span style="color:#ef4444">🔴 ยังไม่ชำระ เกินกำหนด</span>' : '⏳ ยังไม่ชำระ')) + '</div></div>';
   html += '</div>';
   if (sh.note) html += '<div style="font-size:12px;color:var(--text2);margin-bottom:10px">📝 ' + sanitize(sh.note) + '</div>';
+  if (!sh.paid && sh.invoiceNumber) {
+    html += '<button class="btn bo bsm btn-full" style="margin-bottom:10px" onclick="markShipmentRoundPaid(\'' + soId + '\',\'' + roundId + '\')">✅ ทำเครื่องหมายว่าชำระแล้ว (วันนี้)</button>';
+  }
 
   if (items.length) {
     html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">';
@@ -425,11 +447,15 @@ function _soGoToTrackInvoice(invNum) {
 }
 
 function _saveSOEditShipmentRound(soId, roundId, itemCount) {
+  var paid = document.getElementById('soEr_paid').checked;
   var fields = {
     doNumber: (document.getElementById('soEr_do').value || '').trim(),
     invoiceNumber: (document.getElementById('soEr_inv').value || '').trim(),
     invoiceDate: document.getElementById('soEr_invDate').value || '',
-    note: (document.getElementById('soEr_note').value || '').trim()
+    note: (document.getElementById('soEr_note').value || '').trim(),
+    paymentDueDate: document.getElementById('soEr_dueDate').value || '',
+    paid: paid,
+    paidDate: paid ? ((document.getElementById('soEr_paidDate') || {}).value || _td()) : ''
   };
   if (itemCount) {
     var items = [];
@@ -479,7 +505,15 @@ function soTodayInvoiceOptions() {
 // บันทึกการส่งมอบ 1 รอบ — roundItems: [{sku, qty1021, qty0001}] เฉพาะที่ผู้ใช้กรอก qty > 0
 // qty1021 = ส่งจากของที่จองใน 1021 ไว้แล้ว, qty0001 = ส่งตรงจากคลัง 1001 (ยังไม่เคยจอง) ในรอบเดียวกัน
 // มาร์ค lot เป็นส่งมอบแล้วตามจำนวนจริง แล้วเลื่อนสถานะ SO อัตโนมัติ (ไม่ถอยสถานะที่ไปไกลกว่าแล้ว)
-function soRecordShipmentRound(soId, roundItems, doNumber, invoiceNumber, invoiceDate, note) {
+// วันครบกำหนดชำระที่เสนอ = วันที่ Invoice + จำนวนวันเครดิตของ Dealer (fd_creditdays) — ใช้เป็นค่าเริ่มต้น แก้ไขเองได้เสมอ
+function _soSuggestPaymentDueDate(dealerId, invoiceDate) {
+  if (!invoiceDate) return '';
+  var dealer = dealerId ? ST.getOne('dealers', dealerId) : null;
+  var days = dealer && dealer.creditDays ? Number(dealer.creditDays) || 0 : 0;
+  return days > 0 ? addD(invoiceDate, days) : '';
+}
+
+function soRecordShipmentRound(soId, roundItems, doNumber, invoiceNumber, invoiceDate, note, paymentDueDate) {
   var s = ST.getOne('salesOrders', soId);
   if (!s) return;
   var shipments = _soMigrateLegacyShipment(s).slice();
@@ -510,10 +544,14 @@ function soRecordShipmentRound(soId, roundItems, doNumber, invoiceNumber, invoic
   shipments.push({
     id: 'ship_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
     date: _td(), doNumber: doNumber || '', invoiceNumber: invoiceNumber || '', invoiceDate: invoiceDate || '',
+    paymentDueDate: paymentDueDate || '', paid: false, paidDate: '',
     note: note || '', items: shippedItems, createdAt: _nw()
   });
 
-  var update = { shipments: shipments, doNumber: doNumber || s.doNumber || '', invoiceNumber: invoiceNumber || s.invoiceNumber || '', invoiceDate: invoiceDate || s.invoiceDate || '' };
+  var update = {
+    shipments: shipments, doNumber: doNumber || s.doNumber || '', invoiceNumber: invoiceNumber || s.invoiceNumber || '', invoiceDate: invoiceDate || s.invoiceDate || '',
+    paymentDueDate: paymentDueDate || s.paymentDueDate || '', paid: false, paidDate: ''
+  };
   if (Object.keys(serialsBySku).length) {
     update.items = (s.items || []).map(function(it) {
       if (!serialsBySku[it.sku]) return it;
@@ -618,9 +656,11 @@ function showSORecordShipmentModal(soId) {
   body += '</div>';
   body += '<div id="soShip_invPreview"></div>';
   body += '<div style="display:flex;gap:8px;margin-top:8px">';
-  body += '<div style="flex:1"><label class="lbl">Invoice Date</label><input id="soShip_invDate" class="inp" type="date" value="' + _td() + '"></div>';
+  body += '<div style="flex:1"><label class="lbl">Invoice Date</label><input id="soShip_invDate" class="inp" type="date" value="' + _td() + '" onchange="_soShipRecalcDue(\'' + soId + '\')"></div>';
   body += '<div style="flex:1"><label class="lbl">หมายเหตุ</label><input id="soShip_note" class="inp" placeholder="ไม่บังคับ"></div>';
   body += '</div>';
+  body += '<div style="margin-top:8px"><label class="lbl">วันครบกำหนดชำระ (Due Date)</label><input id="soShip_dueDate" class="inp" type="date" value="' + _soSuggestPaymentDueDate(s.dealerId, _td()) + '">';
+  body += '<div class="hint" style="font-size:10px">เสนอจาก Invoice Date + จำนวนวันเครดิตของ Dealer — แก้ไขเองได้</div></div>';
   body += '<button class="btn bp btn-full" style="margin-top:12px" id="soShip_saveBtn" onclick="_saveSORecordShipment(\'' + soId + '\')">💾 บันทึกการส่งมอบรอบนี้</button>';
   openM('🚚 บันทึกการส่งมอบรอบนี้ — ' + sanitize(s.soNumber || ''), body);
   _soShipUpdateTotals(soId);
@@ -718,6 +758,13 @@ function _soPickTodayInvoice(v, soId) {
   if (input) input.value = v || _soNextNum('INV');
   _soUpdateInvoicePreview(soId);
 }
+// recalc ค่าเสนอวันครบกำหนดชำระทุกครั้งที่แก้ Invoice Date ในฟอร์มบันทึกส่งมอบ
+function _soShipRecalcDue(soId) {
+  var s = ST.getOne('salesOrders', soId);
+  var invDateEl = document.getElementById('soShip_invDate');
+  var dueEl = document.getElementById('soShip_dueDate');
+  if (s && invDateEl && dueEl) dueEl.value = _soSuggestPaymentDueDate(s.dealerId, invDateEl.value) || dueEl.value;
+}
 
 function _saveSORecordShipment(soId) {
   var bySku = {};
@@ -751,7 +798,8 @@ function _saveSORecordShipment(soId) {
   var invoiceNumber = (document.getElementById('soShip_inv') || {}).value || '';
   var invoiceDate = (document.getElementById('soShip_invDate') || {}).value || '';
   var note = (document.getElementById('soShip_note') || {}).value || '';
-  soRecordShipmentRound(soId, roundItems, doNumber, invoiceNumber, invoiceDate, note);
+  var paymentDueDate = (document.getElementById('soShip_dueDate') || {}).value || '';
+  soRecordShipmentRound(soId, roundItems, doNumber, invoiceNumber, invoiceDate, note, paymentDueDate);
 }
 
 // SO ที่เปิดอยู่ (so_open) และพร้อมส่งครบทุกรายการแล้ว แต่ยังไม่มีใครกดเปลี่ยนสถานะเป็น "ส่งแล้ว" — ใช้ต่อยอดในแถบ 🔔 ต้องติดตาม
@@ -1844,6 +1892,7 @@ function showCreateSOModal(opts) {
     '<div style="flex:1"><label class="lbl">Invoice Number</label><input id="soN_bk_inv" class="inp" value="' + sanitize(_soNextNum('INV')) + '"></div>' +
     '</div>' +
     '<div style="margin-top:8px"><label class="lbl">📅 Invoice Date</label><input id="soN_bk_invDate" class="inp" type="date" value="' + _td() + '"></div>' +
+    '<div style="margin-top:8px"><label class="lbl">วันครบกำหนดชำระ (Due Date)</label><input id="soN_bk_dueDate" class="inp" type="date"></div>' +
     '<div style="margin-top:8px"><label class="lbl">หมายเหตุการส่งมอบ</label><input id="soN_bk_note" class="inp" placeholder="ไม่บังคับ"></div>' +
     '<div class="hint" style="font-size:10px;margin-top:6px">🔢 ใส่ Serial ของแต่ละรายการได้ที่ช่องใต้รายการสินค้าด้านล่าง (โผล่ขึ้นมาเองหลังเปิดสวิตช์นี้)</div>' +
     '</div></div>';
@@ -3128,8 +3177,9 @@ function saveCreateSO() {
       var bkDo = (document.getElementById('soN_bk_do') || {}).value || '';
       var bkInv = (document.getElementById('soN_bk_inv') || {}).value || '';
       var bkInvDate = (document.getElementById('soN_bk_invDate') || {}).value || '';
+      var bkDueDate = (document.getElementById('soN_bk_dueDate') || {}).value || '';
       var bkNote = (document.getElementById('soN_bk_note') || {}).value || '';
-      soRecordShipmentRound(saved.id, roundItems, bkDo, bkInv, bkInvDate, bkNote);
+      soRecordShipmentRound(saved.id, roundItems, bkDo, bkInv, bkInvDate, bkNote, bkDueDate);
       if (roundItems.length < items.length) toast('⚠️ มี ' + (items.length - roundItems.length) + ' รายการที่ยังไม่ผูก SKU — สร้าง SO ไว้แล้ว แต่ยังไม่ถูกบันทึกว่าส่งมอบ', true);
     } else {
       closeMForce();
@@ -3457,8 +3507,10 @@ function showSOStatusModal(soId) {
   html += '<div id="soSt_invSec" style="display:none"><div style="display:flex;gap:8px">';
   html += '<div style="flex:1"><label class="lbl">DO Number</label><input id="soSt_doNum" class="inp" placeholder="DO-20261021-XXX" value="' + sanitize(s.doNumber||_soNextDONum()) + '"></div>';
   html += '<div style="flex:1"><label class="lbl">Invoice Number</label><input id="soSt_invNum" class="inp" placeholder="INV-2026-XXX" value="' + sanitize(s.invoiceNumber||_soNextNum('INV')) + '"></div>';
-  html += '<div style="flex:1"><label class="lbl">Invoice Date</label><input id="soSt_invDate" class="inp" type="date" value="' + (s.invoiceDate||_td()) + '"></div>';
-  html += '</div></div>';
+  html += '<div style="flex:1"><label class="lbl">Invoice Date</label><input id="soSt_invDate" class="inp" type="date" value="' + (s.invoiceDate||_td()) + '" onchange="_soStRecalcDue(\'' + soId + '\')"></div>';
+  html += '</div>';
+  html += '<div style="margin-top:8px"><label class="lbl">วันครบกำหนดชำระ (Due Date)</label><input id="soSt_dueDate" class="inp" type="date" value="' + (s.paymentDueDate || _soSuggestPaymentDueDate(s.dealerId, s.invoiceDate||_td())) + '"></div>';
+  html += '</div>';
 
   html += '<div><label class="lbl">บันทึกเพิ่มเติม</label><textarea id="soSt_note" class="inp" rows="2" placeholder="หมายเหตุ..."></textarea></div>';
   html += '<button class="btn bp" onclick="saveSOStatus(\'' + soId + '\')">💾 บันทึก</button></div>';
@@ -3468,6 +3520,13 @@ function showSOStatusModal(soId) {
     var sel = document.getElementById('soSt_next');
     if (sel) _toggleSOFields(soId, sel.value);
   }, 0);
+}
+
+function _soStRecalcDue(soId) {
+  var s = ST.getOne('salesOrders', soId);
+  var invDateEl = document.getElementById('soSt_invDate');
+  var dueEl = document.getElementById('soSt_dueDate');
+  if (s && invDateEl && dueEl) dueEl.value = _soSuggestPaymentDueDate(s.dealerId, invDateEl.value) || dueEl.value;
 }
 
 function _toggleSOFields(soId, nextSt) {
@@ -3531,9 +3590,11 @@ function saveSOStatus(soId) {
     var doNum   = (document.getElementById('soSt_doNum')  ||{}).value;
     var invNum  = (document.getElementById('soSt_invNum') ||{}).value;
     var invDate = (document.getElementById('soSt_invDate')||{}).value;
+    var dueDate = (document.getElementById('soSt_dueDate')||{}).value;
     if (doNum)   update.doNumber      = doNum;
     if (invNum)  update.invoiceNumber = invNum;
     if (invDate) update.invoiceDate   = invDate;
+    if (dueDate) update.paymentDueDate = dueDate;
   }
 
   // Serials

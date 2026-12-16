@@ -1540,6 +1540,30 @@ function copyDealerProfileForSheet(dealerId) {
   }
 }
 
+// สรุปเครดิตของ Dealer: วงเงิน/ใช้ไปแล้ว(ยอด Invoice ที่ยังไม่ชำระ)/คงเหลือ + รายการ Invoice ที่รอครบกำหนด
+// "ใช้ไปแล้ว" นับเฉพาะรอบที่ออก Invoice แล้ว (มีเลข Invoice) และยังไม่ติ๊ก paid เท่านั้น — จ่ายเต็มจำนวนต่อ Invoice เดียว (v1 ไม่รองรับจ่ายบางส่วน)
+function _dealerCreditSummary(dealerId) {
+  var rounds = (typeof soAllShipmentRounds === 'function' ? soAllShipmentRounds() : [])
+    .filter(function(r) { return r.dealerId === dealerId && r.invoiceNumber; });
+  var open = rounds.filter(function(r) { return !r.paid; });
+  var used = open.reduce(function(sum, r) {
+    var items = (typeof _soShipRoundItemsWithPrice === 'function') ? _soShipRoundItemsWithPrice(r) : [];
+    return sum + items.reduce(function(s2, it) { return s2 + (it.total || 0); }, 0);
+  }, 0);
+  var today = _td();
+  var invoices = open.map(function(r) {
+    var items = (typeof _soShipRoundItemsWithPrice === 'function') ? _soShipRoundItemsWithPrice(r) : [];
+    var amount = items.reduce(function(s2, it) { return s2 + (it.total || 0); }, 0);
+    var overdue = r.paymentDueDate && r.paymentDueDate < today;
+    var daysLeft = r.paymentDueDate ? Math.round((new Date(r.paymentDueDate) - new Date(today)) / 864e5) : null;
+    return {
+      soId: r.soId, roundId: r.id, soNumber: r.soNumber, invoiceNumber: r.invoiceNumber,
+      amount: amount, paymentDueDate: r.paymentDueDate || '', overdue: overdue, daysLeft: daysLeft
+    };
+  }).sort(function(a, b) { return (a.paymentDueDate || '9999').localeCompare(b.paymentDueDate || '9999'); });
+  return { used: used, invoices: invoices, nearestDue: invoices.length ? invoices[0].paymentDueDate : '', anyOverdue: invoices.some(function(i) { return i.overdue; }) };
+}
+
 function dealerInfoTab(d) {
   const pipes = ST.pipelineByDealer(d.id);
   const wonAmt = pipes.filter(p => pipeIsWon(p)).reduce((a,p) => a + (Number(p.forecastAmount)||0), 0);
@@ -1557,6 +1581,9 @@ function dealerInfoTab(d) {
     { name: 'FH2', status: d.fh2Status, pass: d.fh2Status === 'pass' },
     { name: 'Lark', status: d.larkStatus, pass: d.larkStatus === 'added' }
   ];
+  const credit = _dealerCreditSummary(d.id);
+  const creditRemaining = (d.creditLimit || 0) - credit.used;
+  const creditPct = d.creditLimit ? Math.min(100, Math.round(credit.used / d.creditLimit * 100)) : 0;
 
   return `
   <div style="background: linear-gradient(135deg, var(--card) 0%, rgba(59,130,246,0.05) 100%); border-radius: 16px; padding: 20px; margin-bottom: 20px; border: 1px solid var(--border); position: relative; overflow: hidden">
@@ -1691,6 +1718,39 @@ function dealerInfoTab(d) {
           <div><div style="font-size: 10px; color: var(--text2)">หนังสือแต่งตั้ง</div><div style="font-size: 13px; font-weight: 500">${d.appointmentLetter || '-'} ${d.appointmentDate ? '(' + fD(d.appointmentDate) + ')' : ''}</div></div>
         </div>
       </div>
+    </div>
+
+    <div class="card" style="margin-bottom: 0; grid-column: 1 / -1">
+      <h2>💳 เครดิต</h2>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit,minmax(130px,1fr)); gap: 10px; margin-bottom: 10px">
+        <div><div style="font-size: 10px; color: var(--text2)">เงื่อนไขเครดิต</div><div style="font-size: 13px; font-weight: 600">${sanitize(d.creditTerm || '-')}${d.creditDays ? ' (' + d.creditDays + ' วัน)' : ''}</div></div>
+        <div><div style="font-size: 10px; color: var(--text2)">วงเงินเครดิต</div><div style="font-size: 13px; font-weight: 600">${d.creditLimit ? fmtMoney(d.creditLimit) + ' ฿' : '-'}</div></div>
+        <div><div style="font-size: 10px; color: var(--text2)">ใช้ไปแล้ว (ค้างชำระ)</div><div style="font-size: 13px; font-weight: 600; color: ${credit.used > 0 ? '#f59e0b' : 'inherit'}">${fmtMoney(credit.used)} ฿</div></div>
+        <div><div style="font-size: 10px; color: var(--text2)">เครดิตคงเหลือ</div><div style="font-size: 13px; font-weight: 600; color: ${creditRemaining < 0 ? '#ef4444' : '#16a34a'}">${fmtMoney(creditRemaining)} ฿</div></div>
+      </div>
+      ${d.creditLimit ? `<div style="height:8px;border-radius:999px;background:var(--bg3);overflow:hidden;margin-bottom:10px"><div style="height:100%;border-radius:999px;width:${creditPct}%;background:${creditPct >= 90 ? '#ef4444' : creditPct >= 70 ? '#f59e0b' : '#3b82f6'}"></div></div>` : ''}
+      ${credit.anyOverdue ? `<div class="warn-box" style="font-size:11.5px;margin-bottom:10px">⚠️ มี Invoice เกินกำหนดชำระแล้ว — ควรติดตามก่อนเปิด SO ใหม่เพิ่ม</div>` : ''}
+      ${credit.invoices.length ? `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">
+        <thead><tr style="background:var(--bg2);text-align:left">
+          <th style="padding:6px 8px;color:var(--text2)">Invoice</th>
+          <th style="padding:6px 8px;color:var(--text2)">SO</th>
+          <th style="padding:6px 8px;color:var(--text2);text-align:right">ยอด</th>
+          <th style="padding:6px 8px;color:var(--text2)">ครบกำหนด</th>
+          <th style="padding:6px 8px;color:var(--text2)">สถานะ</th>
+        </tr></thead><tbody>
+        ${credit.invoices.map(function(i) {
+          var pill = !i.paymentDueDate ? '<span style="color:var(--text2);font-size:11px">ไม่ระบุวันครบกำหนด</span>'
+            : i.overdue ? '<span style="padding:2px 8px;border-radius:999px;font-size:10px;font-weight:600;background:rgba(239,68,68,.15);color:#ef4444">เกินกำหนด ' + Math.abs(i.daysLeft) + ' วัน</span>'
+            : (i.daysLeft !== null && i.daysLeft <= 7) ? '<span style="padding:2px 8px;border-radius:999px;font-size:10px;font-weight:600;background:rgba(245,158,11,.15);color:#f59e0b">ใกล้ครบ ' + i.daysLeft + ' วัน</span>'
+            : '<span style="padding:2px 8px;border-radius:999px;font-size:10px;font-weight:600;background:rgba(16,185,129,.15);color:#16a34a">ปกติ</span>';
+          return '<tr style="border-top:1px solid var(--border);cursor:pointer" onclick="go(\'soDetail\',{soId:\'' + i.soId + '\'})">' +
+            '<td style="padding:6px 8px">' + sanitize(i.invoiceNumber) + '</td>' +
+            '<td style="padding:6px 8px">' + sanitize(i.soNumber || '-') + '</td>' +
+            '<td style="padding:6px 8px;text-align:right">' + fmtMoney(i.amount) + '</td>' +
+            '<td style="padding:6px 8px">' + (i.paymentDueDate ? fD(i.paymentDueDate) : '-') + '</td>' +
+            '<td style="padding:6px 8px">' + pill + '</td></tr>';
+        }).join('')}
+      </tbody></table></div>` : `<div class="hint" style="font-size:11px">ไม่มี Invoice ค้างชำระ</div>`}
     </div>
 
     <div class="card" style="margin-bottom: 0">
