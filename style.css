@@ -10600,3 +10600,16 @@ details[open] > summary .djp-ar { transform:rotate(90deg) }
 
 /* แถวที่กำลังเลือกอยู่ในกล่องค้นหา (เลื่อนด้วย ↑ ↓) */
 .search-item.si-active{background:var(--accent-light);outline:1px solid var(--accent)}
+
+/* ============================================================
+   FOCUS RING — ใช้ :focus-visible ให้เห็นชัดตอนกด Tab ด้วยคีย์บอร์ด (ไม่ขึ้นตอนแตะ/คลิกเมาส์ปกติ)
+   หลายช่องในแอปตั้ง outline:none ไว้ตอน :focus ธรรมดา กติกานี้แพ้ selector ที่เจาะจงกว่า (เช่น
+   .ai-input:focus) โดยตั้งใจ — ใช้เป็นค่าเริ่มต้นกลางให้ element ที่ยังไม่มี focus style ของตัวเอง
+   ============================================================ */
+:focus-visible{outline:2px solid #60a5fa;outline-offset:2px;border-radius:4px}
+
+/* ============================================================
+   BUSY BUTTON SPINNER — ใช้คู่กับ _btnBusy() ใน utils.js
+   ============================================================ */
+.btn-spinner{display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,.45);border-top-color:#fff;border-radius:50%;animation:btnSpin .6s linear infinite;margin-right:6px;vertical-align:-1px}
+@keyframes btnSpin{to{transform:rotate(360deg)}}

@@ -908,6 +908,7 @@ if (fn) {
   el.innerHTML = '<h2>Loading...</h2>';
 }
   updBdg();
+    updWlBdg();
     if (typeof renderFavorites === 'function') renderFavorites();
     if (typeof renderFrequentMenus === 'function') renderFrequentMenus();
   checkBackupReminder();
@@ -1410,6 +1411,18 @@ function updBdg() {
     var e = document.getElementById(id);
     if (e) { e.style.display = ct ? 'inline' : 'none'; e.textContent = ct; }
   });
+}
+
+// ตัวเลขแจ้งเตือนที่ sidebar ข้างเมนู "งานค้าง" — pattern เดียวกับ #nBdg ของ Reminders ใช้ wlGroups()
+// ของหน้างานค้างเองตรงๆ (มี cache ตาม ST.rev() อยู่แล้ว) จะได้ไม่ต้องคำนวณซ้ำสองที่
+function updWlBdg() {
+  var e = document.getElementById('wlBdg');
+  if (!e) return;
+  if (!ST._bigReady || typeof wlGroups !== 'function') { e.style.display = 'none'; return; }
+  var ct = 0;
+  try { ct = wlGroups().reduce(function(t, g) { return t + g.rows.length; }, 0); } catch(err) {}
+  e.style.display = ct ? 'inline' : 'none';
+  e.textContent = ct;
 }
 
 // ================================================================

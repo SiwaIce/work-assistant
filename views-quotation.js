@@ -2876,7 +2876,6 @@ function saveCurrentQuotation() {
   go('quotationV2');
 }
 function deleteQuotation(quoteId) {
-  if (!confirm('ลบใบเสนอราคานี้?')) return;
 
   // ✅ โหลดข้อมูลปัจจุบัน
   var currentQuotes = [];

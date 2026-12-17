@@ -2095,6 +2095,32 @@ function _undoToastAction() {
 }
 
 // ================================================================
+// BUSY BUTTON — ปุ่ม "บันทึก" ขึ้น spinner + กดซ้ำไม่ได้ระหว่างกำลังทำงาน กันบันทึกซ้ำจากกดรัว
+// ใช้แบบ onclick="_btnBusy(this, function(){ saveXxx('...') })" — รองรับทั้ง fn ที่ return
+// ทันที (ส่วนใหญ่ของแอป) และ fn ที่เป็น async/return Promise (เช่น saveDealer)
+// ================================================================
+function _btnBusy(btn, fn, busyText) {
+  if (!btn || btn.disabled) return;
+  var orig = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="btn-spinner"></span>' + (busyText || 'กำลังบันทึก...');
+  function restore() { btn.disabled = false; btn.innerHTML = orig; }
+  try {
+    var result = fn();
+    if (result && typeof result.then === 'function') {
+      result.then(restore, restore);
+    } else {
+      // ส่วนใหญ่บันทึกสำเร็จแล้ว go()/render() หน้าใหม่ทันที ปุ่มเดิมหลุดจาก DOM ไปเลย — เผื่อฟอร์มยัง
+      // เปิดอยู่ (เช่น alert แล้ว return กลางทางเพราะข้อมูลไม่ครบ) คืนปุ่มให้กดใหม่ได้เร็วๆ นี้
+      setTimeout(restore, 200);
+    }
+  } catch (e) {
+    restore();
+    throw e;
+  }
+}
+
+// ================================================================
 // FILE ATTACHMENTS — UI ใช้ร่วมกันทุกเมนู (Note/Task/Visit/Pipeline/Dealer/Feedback/Quotation/Sales Order)
 // รองรับรูป (บีบอัดอัตโนมัติ) + PDF/Word/Excel (อัปโหลดตรง ไม่เกิน 10MB) + ลิงก์ (ไม่ต้องอัปโหลด)
 // stateVarName = ชื่อ global var (string) ที่เก็บ array attachments ของฟอร์มที่เปิดอยู่

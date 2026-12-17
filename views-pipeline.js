@@ -2733,7 +2733,6 @@ function changePipeStatus(pipeId, newStatus) {
 }
 
 function delPipe(id) {
-  if (!confirm('ลบ Pipeline นี้?')) return;
   var p = ST.getOne('pipeline', id);
   var dealerId = p && p.dealerId;
   var _undoLogs = ST.getAll('pipeLog').filter(function(l) { return l.pipeId === id; });
