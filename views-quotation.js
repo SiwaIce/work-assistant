@@ -331,7 +331,10 @@ function renderQuotationItemsTable() {
 
   var _curQuote = (currentQuoteId && typeof getQuoteById === 'function') ? getQuoteById(currentQuoteId) : null;
 
-  var wrapStyle = quotationItemsFullscreen ? 'overflow:auto;max-height:none;height:100%' : 'overflow-x:auto';
+  // ค่า default ของ .export-wrap (style.css) คือ max-height:400px ซึ่งพอดีกับแค่ ~3-4 แถวเพราะแต่ละแถว
+  // ค่อนข้างสูง (ชื่อสินค้า+SKU+badge คงเหลือสต็อก) — override ตรงนี้ให้สูงพอเห็นได้ราว 10 แถวโดยไม่ต้องเลื่อน
+  // แต่ยังไม่เกินจอ (min() กับความสูง viewport) สำหรับจอเล็ก/จอสั้น
+  var wrapStyle = quotationItemsFullscreen ? 'overflow:auto;max-height:none;height:100%' : 'overflow:auto;max-height:min(960px, calc(100vh - 220px))';
   var html = dlHtml + '<div class="export-wrap" style="' + wrapStyle + '"><table class="export-table" style="width:100%">';
   html += '<thead><tr>';
   html += '<th style="width:40px">#</th>';
