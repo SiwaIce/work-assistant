@@ -416,7 +416,7 @@ function showDealerM(eid) {
     '<div class="fg"><label>อุตสาหกรรมที่เกี่ยวข้อง (เลือกได้หลายอัน)</label><div id="fd_industrytags" class="tagrow">' +
     DEALER_INDUSTRY_TAGS.map(function(tag) { return '<span class="tagchip' + ((d.industryTags || []).indexOf(tag) !== -1 ? ' on' : '') + '" onclick="this.classList.toggle(\'on\')">' + sanitize(tag) + '</span>'; }).join('') +
     '</div></div>' +
-    '<button class="btn bp btn-full" onclick="saveDealer(\'' + (eid || '') + '\')">💾 บันทึก</button>');
+    '<button class="btn bp btn-full" onclick="_btnBusy(this, function(){ return saveDealer(\'' + (eid || '') + '\') })">💾 บันทึก</button>');
 }
 
 function _fdSyncTargetTotal() {

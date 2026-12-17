@@ -1978,7 +1978,7 @@ function showCreateSOModal(opts) {
     '<div id="soN_stockCheck" style="margin-top:8px"></div></div>';
 
   html += '<div><label class="lbl">หมายเหตุ</label><textarea id="soN_note" class="inp" rows="2" placeholder="หมายเหตุเพิ่มเติม..."></textarea></div>';
-  html += '<button class="btn bp" id="soN_saveBtn" onclick="saveCreateSO()">💾 สร้าง SO</button></div>';
+  html += '<button class="btn bp" id="soN_saveBtn" onclick="_btnBusy(this, saveCreateSO, \'กำลังสร้าง...\')">💾 สร้าง SO</button></div>';
 
   openM('➕ สร้าง Sales Order', html);
   // ถ้ามาจาก "สร้าง SO จากใบเสนอราคา" อยู่แล้ว รายการเริ่มต้น = รายการของใบเสนอราคานั้น เก็บไว้เทียบตอนบันทึกว่าแก้ไปไหม
@@ -2369,8 +2369,16 @@ function _soRunrateNote() {
       ((r.status || 'active') !== 'active' ? '  ·  ⚠️ ถังนี้ปิดอยู่' : '');
     note.style.color = 'var(--text2)';
   } else if (typed) {
-    note.textContent = '↩︎ ยังไม่มีถังนี้ — ตอนกด "สร้าง SO" จะสร้างถัง Run rate ใหม่เลขนี้ให้อัตโนมัติ';
-    note.style.color = 'var(--ok, #10b981)';
+    // เช็คซ้ำข้าม Dealer ตั้งแต่ตอนพิมพ์เลย — เดิมรู้ตัวตอนกด "สร้าง SO" แล้วเจอ confirm() เตือนทันที
+    // ซึ่งช้าไปแล้ว (กรอกฟอร์มมาเต็มๆ) ย้ายคำเตือนมาขึ้นสดใต้ช่องนี้แทน ผู้ใช้แก้เลขได้ก่อนกดบันทึก
+    var dupRR = (typeof _rrFindByProjectId === 'function') ? _rrFindByProjectId(typed, null) : null;
+    if (dupRR) {
+      note.textContent = '⚠️ เลขนี้ถูกใช้เป็นถัง Run rate ของ ' + ((typeof _rrDealerName === 'function' && _rrDealerName(dupRR.dealerId)) || 'Dealer อื่น') + ' อยู่แล้ว — กดบันทึกจะถามอีกทีว่าจะแยกถังใหม่ไหม';
+      note.style.color = 'var(--danger, #ef4444)';
+    } else {
+      note.textContent = '↩︎ ยังไม่มีถังนี้ — ตอนกด "สร้าง SO" จะสร้างถัง Run rate ใหม่เลขนี้ให้อัตโนมัติ';
+      note.style.color = 'var(--ok, #10b981)';
+    }
   } else {
     note.textContent = '';
   }
@@ -3205,7 +3213,7 @@ function showSOEditItemsModal(soId) {
   body += '<div id="soN_items">';
   (s.items || []).forEach(function(it, idx) { body += _soItemRowHtml(idx, it.model, it.qty, it.unitPrice, it.sku, it, s); });
   body += '</div><button class="btn bo bsm" onclick="_soAddItemRow()" style="margin:8px 0">+ เพิ่มสินค้า</button>';
-  body += '<button class="btn bp btn-full" style="margin-top:6px" onclick="saveSOItemsEdit(\'' + soId + '\')">💾 บันทึกรายการสินค้า</button>';
+  body += '<button class="btn bp btn-full" style="margin-top:6px" onclick="_btnBusy(this, function(){ saveSOItemsEdit(\'' + soId + '\') })">💾 บันทึกรายการสินค้า</button>';
   openM('✏️ แก้ไขรายการสินค้า — ' + sanitize(s.soNumber || ''), body);
   _soIC = (s.items || []).length;
 }
@@ -3387,7 +3395,6 @@ function saveSOBulkExtendBooking(soId) {
 function deleteSalesOrder(soId) {
   var s = ST.getOne('salesOrders', soId);
   if (!s) return;
-  if (!confirm('ลบ ' + (s.soNumber||'SO นี้') + '?')) return;
   ST.delete('salesOrders', soId);
   if (typeof syncDeleteFromFirebase === 'function') syncDeleteFromFirebase('salesOrders', soId);
   if (typeof addAuditLog === 'function') addAuditLog('delete_so', 'salesOrder', soId, s.soNumber, s.dealerId, s.dealerName);
@@ -3434,14 +3441,23 @@ function saveSOTimelineEntry(soId, idx) {
 function deleteSOTimelineEntry(soId, idx) {
   var s = ST.getOne('salesOrders', soId);
   if (!s || !s.logs || !s.logs[idx]) return;
-  if (!confirm('ลบรายการ Timeline นี้?\nไม่สามารถกู้คืนได้')) return;
+  var removedEntry = s.logs[idx];
   var logs = s.logs.slice();
   logs.splice(idx, 1);
   var updatedSO = ST.update('salesOrders', soId, { logs: logs, updatedAt: new Date().toISOString() });
   if (typeof syncItemToFirebase === 'function') syncItemToFirebase('salesOrders', updatedSO);
   _soTimelineExpandedIdx = null;
-  toast('🗑️ ลบรายการแล้ว');
   _soRerenderKeepScroll();
+  showUndoToast('🗑️ ลบรายการ Timeline แล้ว', function() {
+    var cur = ST.getOne('salesOrders', soId);
+    if (!cur) return;
+    var restoredLogs = (cur.logs || []).slice();
+    restoredLogs.splice(idx, 0, removedEntry);
+    var restoredSO = ST.update('salesOrders', soId, { logs: restoredLogs, updatedAt: new Date().toISOString() });
+    if (typeof syncItemToFirebase === 'function') syncItemToFirebase('salesOrders', restoredSO);
+    toast('↩️ กู้คืนรายการ Timeline แล้ว');
+    _soRerenderKeepScroll();
+  });
 }
 
 // ---------------------------------------------------------------- status update
@@ -4124,7 +4140,7 @@ function showSOEditModal(soId) {
   html += '<div style="flex:1"><label class="lbl">📌 วันที่ต้องติดตาม (Due)</label><input id="soE_due" class="inp" type="date" value="' + (s.dueDate||'') + '"></div>';
   html += '</div>';
   html += attachUploadHtml('_soAttach', 'salesOrders', '📷 รูปแนบ (PO/Delivery Note/ใบตรวจรับ/สินค้าที่ส่งจริง)');
-  html += '<button class="btn bp" onclick="saveSOEdit(\'' + soId + '\')">💾 บันทึก</button></div>';
+  html += '<button class="btn bp" onclick="_btnBusy(this, function(){ saveSOEdit(\'' + soId + '\') })">💾 บันทึก</button></div>';
   openM('✏️ แก้ไข SO', html);
   // เก็บสภาพเดิมไว้เทียบว่าการผูกงานเปลี่ยนไปไหม — อ่านจากฟอร์มอย่างเดียวไม่รู้ว่าย้ายมาจากไหน
   window._soEditOrig = s;
