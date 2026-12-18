@@ -415,10 +415,25 @@ function _pdfiQueueRowDetailHtml(q) {
   return html;
 }
 
+// ไฟล์อื่นในคิวอาจอ้างถึง PO เดียวกับไฟล์ที่เพิ่งสร้าง SO ใหม่ไป หรือ PO เดียวกับไฟล์ที่เพิ่งบันทึกรอบส่งมอบ
+// ไปแล้วก่อนหน้านี้ — candidates/duplicate ของแต่ละไฟล์คำนวณไว้ "ครั้งเดียว" ตอนอ่านไฟล์ครั้งแรก (ก่อนไฟล์อื่น
+// ในคิวถูกนำเข้าจริง) จึงอาจเก่า/ไม่เห็น SO ที่เพิ่งถูกสร้าง/อัปเดตจากไฟล์ก่อนหน้าในคิวเดียวกัน (เช่น 2 ไฟล์
+// เป็น PO ใหม่เดียวกัน — ไฟล์แรกสร้าง SO ใหม่ไปแล้ว ไฟล์ที่สองควรเห็นว่ามี SO นี้แล้วแทนที่จะสร้างซ้ำอีกใบ)
+// — คำนวณใหม่ทุกครั้งที่เปิดหน้าคิว (ไม่แพง แค่ดู SO/รอบส่งมอบที่มีอยู่ ไม่ต้องอ่าน PDF ซ้ำ) ให้ไฟล์ที่ยัง
+// ไม่ได้ตรวจสอบ (status 'pending') เห็นสถานะล่าสุดเสมอตอนกลับมาดูคิว
+function _pdfiQueueRefreshPendingMatches() {
+  _pdfiQueue.forEach(function(q) {
+    if (q.status !== 'pending' || !q.parsed) return;
+    q.candidates = _pdfiFindCandidateSOs(q.dealerMatch, q.parsed.poNo);
+    q.duplicate = _pdfiFindDuplicateImport(q.parsed);
+  });
+}
+
 // หน้าสรุปคิว — แสดงสถานะทุกไฟล์ (สำเร็จ/ดึงไม่ได้/นำเข้าแล้ว/ข้าม) กดขยายดูสรุปย่อได้โดยไม่ต้องเข้าหน้า
 // ตรวจสอบทีละไฟล์ก่อน และติ๊กไฟล์ที่ "จับคู่ PO ได้เป๊ะ" (ไม่กำกวม) ให้ระบบบันทึกส่งมอบให้พร้อมกันหลายไฟล์ได้เลย
 // — ไฟล์ที่กำกวม/ไม่เจอ Dealer ยังคงต้องกด "ตรวจสอบ" แล้วผ่านหน้าตรวจสอบทีละไฟล์เหมือนเดิมเสมอ
 function _pdfiShowQueueList() {
+  _pdfiQueueRefreshPendingMatches();
   var c = _pdfiQueueCounts();
   var eligible = _pdfiQueue.filter(function(q) { return _pdfiQueueEligibleForBulk(q) && !q.duplicate; }).length;
   var selected = _pdfiQueue.filter(function(q) { return _pdfiQueueEligibleForBulk(q) && q.selected; }).length;
@@ -595,13 +610,24 @@ function _pdfiShowMatchConfirm(parsed, dealerMatch, candidates) {
   html += '<div style="font-size:11px;color:var(--text2);margin-top:4px">PO จากไฟล์: ' + sanitize(parsed.poNo || '-') + '</div>';
   html += '</div>';
 
+  // PO เดียวอาจมีหลาย SO จริงๆ (เช่นแยกรอบ/แยกย่อยเป็นหลาย SO) — ถ้าเจอ PO ตรงเป๊ะมากกว่า 1 SO ถือว่ากำกวม
+  // ห้าม default-check ให้ SO ใดใบใดใบหนึ่งเงียบๆ (เสี่ยงผู้ใช้กดข้ามไปโดยไม่ทันสังเกตว่ามีให้เลือกหลายใบ)
+  // ต้องให้ผู้ใช้เลือกเองชัดเจนเท่านั้น — บังคับอีกชั้นที่ _pdfiConfirmMatchChoice ด้วย
+  var exactCandidates = candidates.filter(function(c) { return c.reason === 'exact'; });
+  var isAmbiguousExact = exactCandidates.length > 1;
+  var isUnambiguousExact = exactCandidates.length === 1;
+  if (isAmbiguousExact) {
+    html += '<div style="border:1px solid #b45309;background:rgba(180,83,9,.12);border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:12px;color:#b45309">' +
+      '⚠️ PO นี้ตรงกับ SO เดิมถึง ' + exactCandidates.length + ' ใบ (' + exactCandidates.map(function(c) { return sanitize(c.so.soNumber); }).join(', ') + ') — เลือกให้ถูกต้องก่อนดำเนินการต่อ</div>';
+  }
+
   html += '<div style="margin-bottom:6px;font-size:13px;font-weight:600">จะบันทึกอย่างไร?</div>';
   html += '<div id="pdfiMatchChoices">';
-  html += '<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:6px;cursor:pointer"><input type="radio" name="pdfiMatchPick" value="new"' + (!(candidates.length && candidates[0].reason === 'exact') ? ' checked' : '') + ' style="margin-top:3px">' +
+  html += '<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:6px;cursor:pointer"><input type="radio" name="pdfiMatchPick" value="new"' + (!isUnambiguousExact && !isAmbiguousExact ? ' checked' : '') + ' style="margin-top:3px">' +
     '<span><b>สร้าง SO ใหม่</b><div class="hint" style="font-size:11px">ยังไม่มี PO นี้ในระบบ หรือจงใจแยกเป็นรอบ/SO ใหม่</div></span></label>';
-  candidates.forEach(function(c, i) {
+  candidates.forEach(function(c) {
     var warn = c.reason === 'fuzzy' ? ' <span style="color:#b45309">⚠️ PO ใกล้เคียง ไม่ตรงเป๊ะ (' + sanitize(c.so.customerPO || '') + ') ตรวจสอบก่อนเลือก</span>' : '';
-    html += '<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:6px;cursor:pointer"><input type="radio" name="pdfiMatchPick" value="' + sanitize(c.so.id) + '"' + (i === 0 && c.reason === 'exact' ? ' checked' : '') + ' style="margin-top:3px">' +
+    html += '<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:6px;cursor:pointer"><input type="radio" name="pdfiMatchPick" value="' + sanitize(c.so.id) + '"' + (isUnambiguousExact && c.reason === 'exact' ? ' checked' : '') + ' style="margin-top:3px">' +
       '<span><b>เพิ่มรอบส่งมอบให้ SO ' + sanitize(c.so.soNumber) + '</b>' + warn + '<div class="hint" style="font-size:11px">DO ' + sanitize(c.so.doNumber || '-') + ' / Invoice ' + sanitize(c.so.invoiceNumber || '-') + ' (' + (c.so.items || []).length + ' รายการ)</div></span></label>';
   });
   html += '</div>';
@@ -653,7 +679,11 @@ function _pdfiPickManualSO(soId) {
 }
 
 function _pdfiConfirmMatchChoice() {
-  var picked = _pdfiConfirmManualPick || (document.querySelector('input[name="pdfiMatchPick"]:checked') || {}).value || 'new';
+  var checkedEl = document.querySelector('input[name="pdfiMatchPick"]:checked');
+  // ไม่มีตัวไหนถูกติ๊กไว้เลย (เช่นเจอ PO ตรงเป๊ะกับ SO เดิมหลายใบพร้อมกัน — ดู _pdfiShowMatchConfirm) ห้าม
+  // เดาเลือก "สร้าง SO ใหม่" ให้เงียบๆ ต้องบังคับให้ผู้ใช้กดเลือกเองก่อนเท่านั้น
+  if (!_pdfiConfirmManualPick && !checkedEl) { alert('กรุณาเลือกก่อนว่าจะดำเนินการอย่างไร (พบ SO ที่ตรงกับ PO นี้มากกว่า 1 ใบ ต้องเลือกเอง)'); return; }
+  var picked = _pdfiConfirmManualPick || checkedEl.value;
   var parsed = _pdfiPendingParsed, dealerMatch = _pdfiPendingDealerMatch;
   _pdfiPendingParsed = null; _pdfiPendingDealerMatch = null; _pdfiConfirmManualPick = null;
   closeMForce();
