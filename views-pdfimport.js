@@ -336,7 +336,7 @@ function _pdfiProcessFileQueue(files) {
 function _pdfiQueueCounts() {
   var done = 0, errors = 0, skipped = 0;
   _pdfiQueue.forEach(function(q) {
-    if (q.status === 'committed' || q.status === 'opened') done++;
+    if (q.status === 'committed' || q.status === 'opened' || q.status === 'created') done++;
     else if (q.status === 'error') errors++;
     else if (q.status === 'skipped') skipped++;
   });
@@ -353,6 +353,22 @@ function _pdfiQueueEligibleForBulk(q) {
     q.candidates && q.candidates.length === 1 && q.candidates[0].reason === 'exact';
 }
 
+// ไฟล์ที่จับคู่ Dealer ได้ชัดเจนแต่ "ไม่เจอ PO เดิมเลยสักใบ" (ไม่ใช่แค่ไม่เจอ แบบเป๊ะ — ไม่เจอใกล้เคียงด้วย)
+// ถือว่าปลอดภัยพอให้ระบบสร้าง SO ใหม่ให้อัตโนมัติได้เช่นกัน เพราะ Dealer มีอยู่แล้วไม่ต้องถามสร้าง Dealer ใหม่
+// (ตัด confirm() ของฟอร์มปกติออกได้) — เคสที่ยังกำกวม (ไม่เจอ Dealer, หรือเจอ PO ใกล้เคียงแต่ไม่เป๊ะ) ยังต้อง
+// ให้คนตรวจเองผ่านหน้าตรวจสอบปกติเสมอ
+function _pdfiQueueEligibleForNewSOBulk(q) {
+  return q && q.status === 'pending' && q.parsed && q.dealerMatch &&
+    q.candidates && q.candidates.length === 0;
+}
+
+// 'round' = เพิ่มรอบส่งมอบให้ SO เดิมที่เจอ, 'new' = สร้าง SO ใหม่, null = กำกวม ต้องตรวจเอง
+function _pdfiQueueBulkAction(q) {
+  if (_pdfiQueueEligibleForBulk(q)) return 'round';
+  if (_pdfiQueueEligibleForNewSOBulk(q)) return 'new';
+  return null;
+}
+
 function _pdfiQueueToggleExpand(idx) {
   var q = _pdfiQueue[idx];
   if (!q) return;
@@ -367,7 +383,7 @@ function _pdfiQueueToggleSelect(idx, checked) {
 }
 
 function _pdfiQueueSelectAllSafe() {
-  _pdfiQueue.forEach(function(q) { if (_pdfiQueueEligibleForBulk(q) && !q.duplicate) q.selected = true; });
+  _pdfiQueue.forEach(function(q) { if (_pdfiQueueBulkAction(q) && !q.duplicate) q.selected = true; });
   _pdfiShowQueueList();
 }
 
@@ -435,27 +451,27 @@ function _pdfiQueueRefreshPendingMatches() {
 function _pdfiShowQueueList() {
   _pdfiQueueRefreshPendingMatches();
   var c = _pdfiQueueCounts();
-  var eligible = _pdfiQueue.filter(function(q) { return _pdfiQueueEligibleForBulk(q) && !q.duplicate; }).length;
-  var selected = _pdfiQueue.filter(function(q) { return _pdfiQueueEligibleForBulk(q) && q.selected; }).length;
+  var eligible = _pdfiQueue.filter(function(q) { return _pdfiQueueBulkAction(q) && !q.duplicate; }).length;
+  var selected = _pdfiQueue.filter(function(q) { return _pdfiQueueBulkAction(q) && q.selected; }).length;
   var anyDuplicatePending = _pdfiQueue.some(function(q) { return q.status === 'pending' && q.duplicate; });
 
-  var html = '<div class="hint" style="margin-bottom:10px">อ่านไฟล์ครบแล้ว ' + c.total + ' ไฟล์ — กด "▸" เพื่อดูสรุปย่อแต่ละไฟล์ในนี้ได้เลย ไฟล์ที่จับคู่ PO ได้ชัดเจนติ๊กเลือกแล้วกด "บันทึกที่เลือก" พร้อมกันได้ ส่วนไฟล์ที่กำกวม/สร้าง SO ใหม่ยังต้องกด "ตรวจสอบ" ทีละไฟล์</div>';
+  var html = '<div class="hint" style="margin-bottom:10px">อ่านไฟล์ครบแล้ว ' + c.total + ' ไฟล์ — กด "▸" เพื่อดูสรุปย่อแต่ละไฟล์ในนี้ได้เลย ไฟล์ที่จับคู่ Dealer/PO ได้ชัดเจนไม่กำกวม ติ๊กเลือกแล้วกด "สร้าง/บันทึกที่เลือก" พร้อมกันได้ (ทั้งเพิ่มรอบส่งมอบให้ SO เดิม และสร้าง SO ใหม่) ส่วนไฟล์ที่กำกวมยังต้องกด "ตรวจสอบ" ทีละไฟล์</div>';
   html += '<div style="font-size:12px;color:var(--text2);margin-bottom:8px">เสร็จแล้ว ' + c.done + ' · ข้ามแล้ว ' + c.skipped + ' · ดึงข้อมูลไม่ได้ ' + c.errors + ' · เหลืออีก ' + Math.max(0, c.total - c.done - c.errors - c.skipped) + '</div>';
 
   if (eligible > 0 || anyDuplicatePending) {
     html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">';
     if (eligible > 0) html += '<button class="btn bo" style="padding:4px 10px;font-size:11.5px" onclick="_pdfiQueueSelectAllSafe()">เลือกไฟล์ที่ปลอดภัยทั้งหมด (' + eligible + ')</button>';
     if (anyDuplicatePending) html += '<button class="btn bo" style="padding:4px 10px;font-size:11.5px" onclick="_pdfiQueueSkipAllDuplicates()">ข้ามไฟล์ที่ซ้ำทั้งหมด</button>';
-    if (selected > 0) html += '<button class="btn bs" style="padding:4px 10px;font-size:11.5px" onclick="_pdfiQueueBulkCommit()">✅ บันทึกที่เลือก (' + selected + ')</button>';
+    if (selected > 0) html += '<button class="btn bs" style="padding:4px 10px;font-size:11.5px" onclick="_pdfiQueueBulkCommit()">✅ สร้าง/บันทึกที่เลือก (' + selected + ')</button>';
     html += '</div>';
   }
 
   _pdfiQueue.forEach(function(q, idx) {
-    var eligibleRow = _pdfiQueueEligibleForBulk(q);
+    var bulkAction = _pdfiQueueBulkAction(q);
     html += '<div style="border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:6px">';
     html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">';
     html += '<div style="min-width:0;flex:1;display:flex;align-items:center;gap:6px">';
-    if (eligibleRow) html += '<input type="checkbox" ' + (q.selected ? 'checked' : '') + ' onchange="_pdfiQueueToggleSelect(' + idx + ',this.checked)">';
+    if (bulkAction) html += '<input type="checkbox" ' + (q.selected ? 'checked' : '') + ' onchange="_pdfiQueueToggleSelect(' + idx + ',this.checked)">';
     if (q.parsed) html += '<button class="btn bo" style="padding:1px 6px;font-size:11px" onclick="_pdfiQueueToggleExpand(' + idx + ')">' + (q.expanded ? '▾' : '▸') + '</button>';
     html += '<div style="min-width:0;flex:1">';
     html += '<div style="font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + sanitize(q.name) + '</div>';
@@ -463,12 +479,15 @@ function _pdfiShowQueueList() {
       html += '<div style="font-size:11px;color:#b91c1c">⚠️ ' + sanitize(q.error || 'ดึงข้อมูลไม่สำเร็จ') + '</div>';
     } else if (q.status === 'committed') {
       html += '<div style="font-size:11px;color:#16a34a">✅ บันทึกส่งมอบแล้ว</div>';
+    } else if (q.status === 'created') {
+      html += '<div style="font-size:11px;color:#16a34a">✅ สร้าง SO ใหม่แล้ว</div>';
     } else if (q.status === 'opened') {
       html += '<div style="font-size:11px;color:#16a34a">✅ เปิดฟอร์มสร้าง SO ให้แล้ว (ตรวจสอบ/กดบันทึกในฟอร์มนั้นต่อให้เสร็จ)</div>';
     } else if (q.status === 'skipped') {
       html += '<div style="font-size:11px;color:var(--text2)">⏭️ ข้ามไฟล์นี้แล้ว</div>';
     } else {
-      html += '<div style="font-size:11px;color:var(--text2)">' + q.parsed.items.length + ' รายการ' + (q.dealerMatch ? ' · ' + sanitize(q.dealerMatch.name) : ' · ❓ ไม่พบ Dealer') + (eligibleRow ? ' · ✅ จับคู่ PO เป๊ะ' : '') + '</div>';
+      var tag = bulkAction === 'round' ? ' · ✅ จับคู่ PO เป๊ะ (เพิ่มรอบส่งมอบ)' : bulkAction === 'new' ? ' · ✅ ไม่มี PO ซ้ำ (จะสร้าง SO ใหม่)' : '';
+      html += '<div style="font-size:11px;color:var(--text2)">' + q.parsed.items.length + ' รายการ' + (q.dealerMatch ? ' · ' + sanitize(q.dealerMatch.name) : ' · ❓ ไม่พบ Dealer') + tag + '</div>';
       if (q.duplicate) html += '<div style="font-size:11px;color:#b45309">⚠️ ซ้ำกับ SO ' + sanitize(q.duplicate.soNumber) + ' ที่เคยบันทึกไว้แล้ว</div>';
     }
     html += '</div></div>';
@@ -530,30 +549,94 @@ function _pdfiBuildRoundItemsFromParsed(soId, parsed) {
   return roundItems;
 }
 
-// บันทึกส่งมอบให้ทุกไฟล์ที่ติ๊กเลือกไว้รวดเดียว — จำกัดเฉพาะไฟล์ที่ผ่าน _pdfiQueueEligibleForBulk เท่านั้น
-// (จับคู่ Dealer+PO เดิมได้เป๊ะๆ อันเดียว ไม่กำกวม) ใช้ soRecordShipmentRound ตรงๆ แบบเดียวกับตอนบันทึกทีละ
-// ไฟล์ผ่านหน้าตรวจสอบ ไม่มี confirm()/เปลี่ยนหน้าเหมือนตอนสร้าง SO ใหม่ จึงวนทำหลายไฟล์ได้อย่างปลอดภัย
+// สร้าง SO ใหม่ตรงๆ จากข้อมูลที่ parse ได้ (ไม่ผ่านฟอร์ม showCreateSOModal/saveCreateSO) — ใช้เฉพาะตอน
+// Dealer จับคู่ได้ชัดเจนแล้วเท่านั้น (ดู _pdfiQueueEligibleForNewSOBulk) จึงไม่ต้องมี confirm() ถาม "สร้าง
+// Dealer ใหม่ไหม" แบบฟอร์มปกติ และไม่ไป go('soDetail',...) ย้ายหน้าเหมือนฟอร์มปกติ เพื่อให้วนสร้างหลายไฟล์
+// รวดเดียวจากหน้าคิวได้อย่างปลอดภัย — ปฏิบัติเหมือนโหมด "บันทึกย้อนหลัง" ของฟอร์มปกติเสมอ (ของที่มาจาก PDF
+// ใบกำกับภาษีถือว่าสั่ง+ส่งไปแล้วจริง) คือสร้าง SO แล้วบันทึกส่งมอบรายการที่ผูก SKU ได้ทันทีในขั้นตอนเดียว
+function _pdfiCreateNewSOFromParsed(dealerMatch, parsed) {
+  var presetItems = parsed.items.map(_pdfiResolveItem);
+  var items = presetItems.map(function(it) { return { model: it.model, sku: it.sku, qty: it.qty, unitPrice: it.unitPrice }; });
+  if (!items.length) return null;
+  var cfg = (typeof getConfig === 'function') ? getConfig() : {};
+  var now = new Date().toISOString();
+  var soNumber = parsed.soNoRaw || (typeof _soNextNum === 'function' ? _soNextNum('SO') : ('SO' + Date.now()));
+  var quotationId = '';
+  if (typeof _soAutoCreateQuotation === 'function') {
+    var newQ = _soAutoCreateQuotation({ dealerId: dealerMatch.id, dealerName: dealerMatch.name, pipelineId: '', poNo: parsed.poNo || '', projectName: '', paymentTerm: '' }, items);
+    if (newQ) quotationId = newQ.id;
+  }
+  var obj = {
+    soNumber: soNumber, type: 'runrate', dealerId: dealerMatch.id, dealerName: dealerMatch.name,
+    customerPO: parsed.poNo || '', customerPODate: parsed.invoiceDateIso || '', pipelineId: '', quotationId: quotationId, projectId: '',
+    deliveryAddress: '', paymentTerm: '', pendingSoNumber: false, runrateId: '', runrateProjectId: '',
+    prNumber: '', poNumber: '', invoiceNumber: '', invoiceDate: '', doNumber: '', expectedDelivery: '',
+    status: 'po_received', items: items, saleName: cfg.saleName || '',
+    logs: [{ date: _td(), action: '📄 สร้าง SO / ได้รับ PO', note: 'นำเข้าจาก PDF ใบกำกับภาษี ' + (parsed.invoiceNo || '') + ' (สร้างจากหน้าคิวนำเข้าหลายไฟล์)', by: cfg.saleName || '' }],
+    createdAt: now, updatedAt: now, sourceTaskId: ''
+  };
+  var saved = ST.add('salesOrders', obj);
+  if (typeof syncItemToFirebase === 'function') syncItemToFirebase('salesOrders', saved);
+  if (typeof addAuditLog === 'function') addAuditLog('create_so', 'salesOrder', saved.id, soNumber, dealerMatch.id, dealerMatch.name);
+
+  var roundItems = [];
+  presetItems.forEach(function(it) {
+    if (!it.sku || !(it.qty > 0)) return;
+    roundItems.push({ sku: it.sku, qtyShortage: it.qty, serials: it.serials || [] });
+  });
+  if (roundItems.length) {
+    var dueSuggest = parsed.dueDateIso || (typeof _soSuggestPaymentDueDate === 'function' ? _soSuggestPaymentDueDate(dealerMatch.id, parsed.invoiceDateIso || '') : '');
+    soRecordShipmentRound(saved.id, roundItems, parsed.doNoRaw || '', parsed.invoiceNo || '', parsed.invoiceDateIso || '', 'นำเข้าจาก PDF ใบกำกับภาษี ' + (parsed.invoiceNo || ''), dueSuggest || '');
+  }
+  return saved;
+}
+
+// สร้าง/บันทึกส่งมอบให้ทุกไฟล์ที่ติ๊กเลือกไว้รวดเดียว — จำกัดเฉพาะไฟล์ที่ผ่าน _pdfiQueueBulkAction เท่านั้น
+// (จับคู่ Dealer ได้ชัดเจน + PO เป๊ะใบเดียวหรือไม่มี PO ซ้ำเลย ไม่กำกวม) ประมวลผลทีละไฟล์ตามลำดับ (ไม่ใช่
+// พร้อมกันจริง) และ "เช็คใหม่สดๆ" ก่อนตัดสินใจทุกไฟล์ (ไม่ใช้ q.candidates เดิมที่อาจเก่าไปแล้วจากไฟล์ก่อน
+// หน้าในชุดเดียวกัน) — กัน 2 ไฟล์ที่เป็น PO ใหม่เดียวกันถูกสร้างเป็น SO ซ้ำซ้อน 2 ใบ: ไฟล์แรกสร้าง SO ใหม่
+// ไปแล้ว พอถึงไฟล์ที่สองเช็คใหม่จะเจอว่ามี SO นี้แล้ว (เป๊ะ 1 ใบ) เลยเพิ่มรอบส่งมอบให้ใบนั้นแทนที่จะสร้างซ้ำ
 function _pdfiQueueBulkCommit() {
   var targets = [];
-  _pdfiQueue.forEach(function(q, idx) { if (_pdfiQueueEligibleForBulk(q) && q.selected) targets.push(idx); });
+  _pdfiQueue.forEach(function(q, idx) { if (_pdfiQueueBulkAction(q) && q.selected) targets.push(idx); });
   if (!targets.length) return;
-  var okCount = 0, failCount = 0;
+  var createdCount = 0, roundCount = 0, failCount = 0;
   targets.forEach(function(idx) {
     var q = _pdfiQueue[idx];
     var parsed = q.parsed;
-    var soId = q.candidates[0].so.id;
-    var s = ST.getOne('salesOrders', soId);
-    if (!s) { failCount++; return; }
-    var roundItems = _pdfiBuildRoundItemsFromParsed(soId, parsed);
-    if (!roundItems || !roundItems.length) { failCount++; return; }
-    var dueSuggest = parsed.dueDateIso || (typeof _soSuggestPaymentDueDate === 'function' ? _soSuggestPaymentDueDate(s.dealerId, parsed.invoiceDateIso || '') : '');
-    soRecordShipmentRound(soId, roundItems, parsed.doNoRaw || '', parsed.invoiceNo || '', parsed.invoiceDateIso || '', 'นำเข้าจาก PDF ใบกำกับภาษี ' + (parsed.invoiceNo || ''), dueSuggest || '');
-    q.status = 'committed';
-    q.selected = false;
-    okCount++;
+    var liveCandidates = _pdfiFindCandidateSOs(q.dealerMatch, parsed.poNo);
+    var exactLive = liveCandidates.filter(function(c) { return c.reason === 'exact'; });
+
+    if (exactLive.length === 1) {
+      var soId = exactLive[0].so.id;
+      var s = ST.getOne('salesOrders', soId);
+      if (!s) { failCount++; return; }
+      var roundItems = _pdfiBuildRoundItemsFromParsed(soId, parsed);
+      if (!roundItems || !roundItems.length) { failCount++; return; }
+      var dueSuggest = parsed.dueDateIso || (typeof _soSuggestPaymentDueDate === 'function' ? _soSuggestPaymentDueDate(s.dealerId, parsed.invoiceDateIso || '') : '');
+      soRecordShipmentRound(soId, roundItems, parsed.doNoRaw || '', parsed.invoiceNo || '', parsed.invoiceDateIso || '', 'นำเข้าจาก PDF ใบกำกับภาษี ' + (parsed.invoiceNo || ''), dueSuggest || '');
+      q.status = 'committed';
+      q.selected = false;
+      roundCount++;
+    } else if (liveCandidates.length === 0) {
+      var saved = _pdfiCreateNewSOFromParsed(q.dealerMatch, parsed);
+      if (!saved) { failCount++; return; }
+      q.status = 'created';
+      q.selected = false;
+      createdCount++;
+    } else {
+      // กลายเป็นกำกวมระหว่างทาง (เช่นเจอ PO ใกล้เคียงหลายใบหลังไฟล์ก่อนหน้าสร้าง SO ใหม่ไป) — ปล่อยเป็น
+      // pending ไว้เหมือนเดิม ให้ผู้ใช้ตรวจเองผ่านปุ่ม "ตรวจสอบ" แทนที่จะเดาให้
+      q.selected = false;
+      failCount++;
+    }
   });
   closeMForce();
-  toast((failCount ? '⚠️ ' : '✅ ') + 'บันทึกส่งมอบสำเร็จ ' + okCount + ' ไฟล์' + (failCount ? (' — ล้มเหลว ' + failCount + ' ไฟล์ (ไม่มีรายการพร้อมส่ง)') : ''));
+  var parts = [];
+  if (createdCount) parts.push('สร้าง SO ใหม่ ' + createdCount + ' ไฟล์');
+  if (roundCount) parts.push('บันทึกส่งมอบ ' + roundCount + ' ไฟล์');
+  if (failCount) parts.push('ไม่สำเร็จ/ต้องตรวจเอง ' + failCount + ' ไฟล์');
+  toast((failCount && !createdCount && !roundCount ? '⚠️ ' : '✅ ') + (parts.join(' · ') || 'ไม่มีไฟล์ที่ประมวลผล'));
   _pdfiShowQueueList();
 }
 
