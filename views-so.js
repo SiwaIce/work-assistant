@@ -539,7 +539,7 @@ function soRecordShipmentRound(soId, roundItems, doNumber, invoiceNumber, invoic
       if (sns.length) serialsBySku[ri.sku] = sns;
     }
   });
-  if (!shippedItems.length) { toast('⚠️ ไม่มีรายการที่พร้อมส่งให้บันทึก'); return; }
+  if (!shippedItems.length) { toast('⚠️ ไม่มีรายการที่พร้อมส่งให้บันทึก'); return false; }
 
   shipments.push({
     id: 'ship_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
@@ -582,6 +582,7 @@ function soRecordShipmentRound(soId, roundItems, doNumber, invoiceNumber, invoic
   toast('💾 บันทึกการส่งมอบแล้ว (' + shippedItems.reduce(function(sum, x) { return sum + x.qty; }, 0) + ' ชิ้น)');
   closeMForce();
   _soRerenderKeepScroll();
+  return true;
 }
 
 function showSORecordShipmentModal(soId) {

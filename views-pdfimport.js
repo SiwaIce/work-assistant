@@ -369,6 +369,26 @@ function _pdfiQueueBulkAction(q) {
   return null;
 }
 
+// ตั้งสถานะ SO ให้ตรงตามตัวเลือก "หลังนำเข้า" ที่ผู้ใช้เลือกไว้ (เช่น "ปิด SO ทันที") หลังสร้าง/บันทึกส่งมอบ
+// จากไฟล์ PDF สำเร็จแล้ว — เดินหน้าอย่างเดียวตาม _SO_ORDER (เผื่อ targetStatus ตามหลังสถานะปัจจุบันอยู่แล้ว
+// เช่น SO ก่อนหน้าในชุดเดียวกันทำให้ปิดไปแล้ว) ไม่ผ่าน saveSOStatus เพราะฟังก์ชันนั้นอ่านค่าจาก DOM ของฟอร์ม
+// สถานะโดยตรง ไม่เหมาะกับการตั้งค่าแบบ bulk/เบื้องหลังแบบนี้ — ทำ log entry ให้เหมือนกันแค่ไม่มีช่องกรอกเพิ่มเติม
+function _pdfiApplyPostImportStatus(soId, targetStatus) {
+  if (!targetStatus || !soId) return;
+  var s = ST.getOne('salesOrders', soId);
+  if (!s) return;
+  var order = (typeof _SO_ORDER !== 'undefined' && _SO_ORDER) ? _SO_ORDER : ['po_received', 'so_open', 'partial_shipped', 'shipped', 'invoiced', 'closed'];
+  var curIdx = order.indexOf(s.status);
+  var targetIdx = order.indexOf(targetStatus);
+  if (targetIdx === -1 || targetIdx <= curIdx) return;
+  var cfg = (typeof getConfig === 'function') ? getConfig() : {};
+  var info = (typeof SO_STATUS !== 'undefined' && SO_STATUS[targetStatus]) ? SO_STATUS[targetStatus] : { label: targetStatus, icon: '?' };
+  var logs = (s.logs || []).slice();
+  logs.push({ date: _td(), action: info.icon + ' ' + info.label, note: 'ตั้งสถานะอัตโนมัติหลังนำเข้า PDF', by: cfg.saleName || '', fromStatus: s.status, toStatus: targetStatus });
+  var updated = ST.update('salesOrders', soId, { status: targetStatus, logs: logs, updatedAt: new Date().toISOString() });
+  if (typeof syncItemToFirebase === 'function') syncItemToFirebase('salesOrders', updated);
+}
+
 function _pdfiQueueToggleExpand(idx) {
   var q = _pdfiQueue[idx];
   if (!q) return;
@@ -459,11 +479,18 @@ function _pdfiShowQueueList() {
   html += '<div style="font-size:12px;color:var(--text2);margin-bottom:8px">เสร็จแล้ว ' + c.done + ' · ข้ามแล้ว ' + c.skipped + ' · ดึงข้อมูลไม่ได้ ' + c.errors + ' · เหลืออีก ' + Math.max(0, c.total - c.done - c.errors - c.skipped) + '</div>';
 
   if (eligible > 0 || anyDuplicatePending) {
-    html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">';
+    html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">';
     if (eligible > 0) html += '<button class="btn bo" style="padding:4px 10px;font-size:11.5px" onclick="_pdfiQueueSelectAllSafe()">เลือกไฟล์ที่ปลอดภัยทั้งหมด (' + eligible + ')</button>';
     if (anyDuplicatePending) html += '<button class="btn bo" style="padding:4px 10px;font-size:11.5px" onclick="_pdfiQueueSkipAllDuplicates()">ข้ามไฟล์ที่ซ้ำทั้งหมด</button>';
-    if (selected > 0) html += '<button class="btn bs" style="padding:4px 10px;font-size:11.5px" onclick="_pdfiQueueBulkCommit()">✅ สร้าง/บันทึกที่เลือก (' + selected + ')</button>';
     html += '</div>';
+    if (eligible > 0) {
+      html += '<div style="margin-bottom:6px"><label class="lbl" style="font-size:11px">หลังสร้าง/บันทึกแล้ว ให้ตั้งสถานะ SO เป็น (ใช้กับไฟล์ที่ติ๊กเลือกไว้ตอนกดปุ่มด้านล่าง)</label>';
+      html += '<select class="inp" id="pdfiPostStatus" style="max-width:360px">' +
+        '<option value="">ตามระบบปกติ (เป็น "ส่งแล้ว" อัตโนมัติถ้าส่งครบทุกรายการ)</option>' +
+        '<option value="closed">ปิด SO ทันที (ไม่ต้องไปกดอัปเดตสถานะ/ปิด PO ทีหลัง)</option>' +
+        '</select></div>';
+    }
+    if (selected > 0) html += '<div><button class="btn bs" style="padding:4px 10px;font-size:11.5px" onclick="_pdfiQueueBulkCommit()">✅ สร้าง/บันทึกที่เลือก (' + selected + ')</button></div>';
   }
 
   _pdfiQueue.forEach(function(q, idx) {
@@ -554,7 +581,7 @@ function _pdfiBuildRoundItemsFromParsed(soId, parsed) {
 // Dealer ใหม่ไหม" แบบฟอร์มปกติ และไม่ไป go('soDetail',...) ย้ายหน้าเหมือนฟอร์มปกติ เพื่อให้วนสร้างหลายไฟล์
 // รวดเดียวจากหน้าคิวได้อย่างปลอดภัย — ปฏิบัติเหมือนโหมด "บันทึกย้อนหลัง" ของฟอร์มปกติเสมอ (ของที่มาจาก PDF
 // ใบกำกับภาษีถือว่าสั่ง+ส่งไปแล้วจริง) คือสร้าง SO แล้วบันทึกส่งมอบรายการที่ผูก SKU ได้ทันทีในขั้นตอนเดียว
-function _pdfiCreateNewSOFromParsed(dealerMatch, parsed) {
+function _pdfiCreateNewSOFromParsed(dealerMatch, parsed, postStatus) {
   var presetItems = parsed.items.map(_pdfiResolveItem);
   var items = presetItems.map(function(it) { return { model: it.model, sku: it.sku, qty: it.qty, unitPrice: it.unitPrice }; });
   if (!items.length) return null;
@@ -586,7 +613,8 @@ function _pdfiCreateNewSOFromParsed(dealerMatch, parsed) {
   });
   if (roundItems.length) {
     var dueSuggest = parsed.dueDateIso || (typeof _soSuggestPaymentDueDate === 'function' ? _soSuggestPaymentDueDate(dealerMatch.id, parsed.invoiceDateIso || '') : '');
-    soRecordShipmentRound(saved.id, roundItems, parsed.doNoRaw || '', parsed.invoiceNo || '', parsed.invoiceDateIso || '', 'นำเข้าจาก PDF ใบกำกับภาษี ' + (parsed.invoiceNo || ''), dueSuggest || '');
+    var recorded = soRecordShipmentRound(saved.id, roundItems, parsed.doNoRaw || '', parsed.invoiceNo || '', parsed.invoiceDateIso || '', 'นำเข้าจาก PDF ใบกำกับภาษี ' + (parsed.invoiceNo || ''), dueSuggest || '');
+    if (recorded) _pdfiApplyPostImportStatus(saved.id, postStatus);
   }
   return saved;
 }
@@ -596,37 +624,55 @@ function _pdfiCreateNewSOFromParsed(dealerMatch, parsed) {
 // พร้อมกันจริง) และ "เช็คใหม่สดๆ" ก่อนตัดสินใจทุกไฟล์ (ไม่ใช้ q.candidates เดิมที่อาจเก่าไปแล้วจากไฟล์ก่อน
 // หน้าในชุดเดียวกัน) — กัน 2 ไฟล์ที่เป็น PO ใหม่เดียวกันถูกสร้างเป็น SO ซ้ำซ้อน 2 ใบ: ไฟล์แรกสร้าง SO ใหม่
 // ไปแล้ว พอถึงไฟล์ที่สองเช็คใหม่จะเจอว่ามี SO นี้แล้ว (เป๊ะ 1 ใบ) เลยเพิ่มรอบส่งมอบให้ใบนั้นแทนที่จะสร้างซ้ำ
+// แต่ละไฟล์ประมวลผลแยกใน try/catch ของตัวเอง — เดิมถ้าไฟล์ใดไฟล์หนึ่งเกิด exception (เช่น error ลึกๆ จาก
+// stockDeliverSOItemXxx/_soAutoCreateQuotation ที่ไม่คาดคิด) จะหลุดออกจาก forEach ทั้งก้อนทันที ไฟล์ที่เหลือ
+// ในชุดเดียวกัน (ที่ยังไม่ถึงคิว) จะค้างเป็น "pending" เงียบๆ ไม่มีสถานะ/เหตุผลบอกเลยว่าทำไมไม่ถูกสร้าง — ผู้ใช้
+// เจอว่า import 30 ไฟล์ได้ไม่ครบ ต้อง import ใหม่ทั้งหมดถึงจะรู้ (ไฟล์ที่สำเร็จไปแล้วจะขึ้นเตือน "ซ้ำ" ไฟล์ที่ยัง
+// ไม่สำเร็จจะไม่ซ้ำ) — ตอนนี้ไฟล์ที่พลาดจะถูก mark เป็น 'error' พร้อมเหตุผลให้เห็นในหน้าคิวทันที ไม่กระทบไฟล์อื่น
 function _pdfiQueueBulkCommit() {
   var targets = [];
   _pdfiQueue.forEach(function(q, idx) { if (_pdfiQueueBulkAction(q) && q.selected) targets.push(idx); });
   if (!targets.length) return;
-  var createdCount = 0, roundCount = 0, failCount = 0;
+  var postStatus = (document.getElementById('pdfiPostStatus') || {}).value || '';
+  var createdCount = 0, roundCount = 0, failCount = 0, ambiguousCount = 0;
   targets.forEach(function(idx) {
     var q = _pdfiQueue[idx];
     var parsed = q.parsed;
-    var liveCandidates = _pdfiFindCandidateSOs(q.dealerMatch, parsed.poNo);
-    var exactLive = liveCandidates.filter(function(c) { return c.reason === 'exact'; });
+    try {
+      var liveCandidates = _pdfiFindCandidateSOs(q.dealerMatch, parsed.poNo);
+      var exactLive = liveCandidates.filter(function(c) { return c.reason === 'exact'; });
 
-    if (exactLive.length === 1) {
-      var soId = exactLive[0].so.id;
-      var s = ST.getOne('salesOrders', soId);
-      if (!s) { failCount++; return; }
-      var roundItems = _pdfiBuildRoundItemsFromParsed(soId, parsed);
-      if (!roundItems || !roundItems.length) { failCount++; return; }
-      var dueSuggest = parsed.dueDateIso || (typeof _soSuggestPaymentDueDate === 'function' ? _soSuggestPaymentDueDate(s.dealerId, parsed.invoiceDateIso || '') : '');
-      soRecordShipmentRound(soId, roundItems, parsed.doNoRaw || '', parsed.invoiceNo || '', parsed.invoiceDateIso || '', 'นำเข้าจาก PDF ใบกำกับภาษี ' + (parsed.invoiceNo || ''), dueSuggest || '');
-      q.status = 'committed';
-      q.selected = false;
-      roundCount++;
-    } else if (liveCandidates.length === 0) {
-      var saved = _pdfiCreateNewSOFromParsed(q.dealerMatch, parsed);
-      if (!saved) { failCount++; return; }
-      q.status = 'created';
-      q.selected = false;
-      createdCount++;
-    } else {
-      // กลายเป็นกำกวมระหว่างทาง (เช่นเจอ PO ใกล้เคียงหลายใบหลังไฟล์ก่อนหน้าสร้าง SO ใหม่ไป) — ปล่อยเป็น
-      // pending ไว้เหมือนเดิม ให้ผู้ใช้ตรวจเองผ่านปุ่ม "ตรวจสอบ" แทนที่จะเดาให้
+      if (exactLive.length === 1) {
+        var soId = exactLive[0].so.id;
+        var s = ST.getOne('salesOrders', soId);
+        if (!s) { q.status = 'error'; q.error = 'ไม่พบ SO ที่จับคู่ไว้ (อาจถูกลบไปแล้วระหว่างนำเข้า)'; q.selected = false; failCount++; return; }
+        var roundItems = _pdfiBuildRoundItemsFromParsed(soId, parsed);
+        if (!roundItems || !roundItems.length) { q.status = 'error'; q.error = 'ไม่มีรายการที่จำนวน > 0 ให้บันทึกส่งมอบ'; q.selected = false; failCount++; return; }
+        var dueSuggest = parsed.dueDateIso || (typeof _soSuggestPaymentDueDate === 'function' ? _soSuggestPaymentDueDate(s.dealerId, parsed.invoiceDateIso || '') : '');
+        var recorded = soRecordShipmentRound(soId, roundItems, parsed.doNoRaw || '', parsed.invoiceNo || '', parsed.invoiceDateIso || '', 'นำเข้าจาก PDF ใบกำกับภาษี ' + (parsed.invoiceNo || ''), dueSuggest || '');
+        if (!recorded) { q.status = 'error'; q.error = 'ไม่มีรายการที่พร้อมส่งให้บันทึก'; q.selected = false; failCount++; return; }
+        _pdfiApplyPostImportStatus(soId, postStatus);
+        q.status = 'committed';
+        q.error = null;
+        q.selected = false;
+        roundCount++;
+      } else if (liveCandidates.length === 0) {
+        var saved = _pdfiCreateNewSOFromParsed(q.dealerMatch, parsed, postStatus);
+        if (!saved) { q.status = 'error'; q.error = 'สร้าง SO ไม่สำเร็จ (ไม่มีรายการสินค้าที่จับคู่ได้)'; q.selected = false; failCount++; return; }
+        q.status = 'created';
+        q.error = null;
+        q.selected = false;
+        createdCount++;
+      } else {
+        // กลายเป็นกำกวมระหว่างทาง (เช่นเจอ PO ใกล้เคียงหลายใบหลังไฟล์ก่อนหน้าสร้าง SO ใหม่ไป) — ปล่อยเป็น
+        // pending ไว้เหมือนเดิม ให้ผู้ใช้ตรวจเองผ่านปุ่ม "ตรวจสอบ" แทนที่จะเดาให้ (ไม่ใช่ error เพราะไม่ใช่
+        // ความล้มเหลว แค่ต้องให้คนตัดสินใจเอง)
+        q.selected = false;
+        ambiguousCount++;
+      }
+    } catch (err) {
+      q.status = 'error';
+      q.error = 'เกิดข้อผิดพลาดระหว่างบันทึก: ' + (err && err.message ? err.message : String(err));
       q.selected = false;
       failCount++;
     }
@@ -635,8 +681,9 @@ function _pdfiQueueBulkCommit() {
   var parts = [];
   if (createdCount) parts.push('สร้าง SO ใหม่ ' + createdCount + ' ไฟล์');
   if (roundCount) parts.push('บันทึกส่งมอบ ' + roundCount + ' ไฟล์');
-  if (failCount) parts.push('ไม่สำเร็จ/ต้องตรวจเอง ' + failCount + ' ไฟล์');
-  toast((failCount && !createdCount && !roundCount ? '⚠️ ' : '✅ ') + (parts.join(' · ') || 'ไม่มีไฟล์ที่ประมวลผล'));
+  if (ambiguousCount) parts.push('กลายเป็นกำกวม ต้องตรวจเอง ' + ambiguousCount + ' ไฟล์');
+  if (failCount) parts.push('⚠️ ล้มเหลว ' + failCount + ' ไฟล์ (ดูเหตุผลในรายการคิวแต่ละไฟล์)');
+  toast((failCount ? '⚠️ ' : '✅ ') + (parts.join(' · ') || 'ไม่มีไฟล์ที่ประมวลผล'));
   _pdfiShowQueueList();
 }
 
@@ -864,6 +911,10 @@ function _pdfiShowSoRoundReview(soId, parsed) {
   });
   html += '</div></div>';
   html += '<div class="hint" style="margin-top:6px">ส่งไม่ครบทุกรายการก็บันทึกได้ — SO จะกลายเป็น "ส่งมอบบางส่วน" แล้วนำเข้ารอบถัดไปมาบันทึกส่วนที่เหลือได้อีก</div>';
+  html += '<div style="margin-top:8px"><label class="lbl">หลังบันทึกแล้ว ให้ตั้งสถานะ SO เป็น</label><select class="inp" id="pdfiR_postStatus">' +
+    '<option value="">ตามระบบปกติ (เป็น "ส่งแล้ว" อัตโนมัติถ้าส่งครบทุกรายการ)</option>' +
+    '<option value="closed">ปิด SO ทันที (ไม่ต้องไปกดอัปเดตสถานะ/ปิด PO ทีหลัง)</option>' +
+    '</select></div>';
   html += '<div style="display:flex;gap:8px;margin-top:14px">';
   html += '<button class="btn bp" style="flex:1" onclick="_pdfiCommitSoRound()">✓ บันทึกส่งมอบรอบนี้</button>';
   if (_pdfiQueueActiveIdx !== null) html += '<button class="btn bo" onclick="_pdfiSkipActiveQueueItem()">ข้ามไฟล์นี้</button>';
@@ -915,10 +966,12 @@ function _pdfiCommitSoRound() {
   var invDate = (document.getElementById('pdfiR_invDate') || {}).value || '';
   var dueDate = (document.getElementById('pdfiR_dueDate') || {}).value || '';
   var note = (document.getElementById('pdfiR_note') || {}).value || '';
+  var postStatus = (document.getElementById('pdfiR_postStatus') || {}).value || '';
 
   _pdfiRoundSoId = null;
   _pdfiRoundParsed = null;
-  soRecordShipmentRound(soId, roundItems, doNo, invNo, invDate, note, dueDate);
+  var recorded = soRecordShipmentRound(soId, roundItems, doNo, invNo, invDate, note, dueDate);
+  if (recorded) _pdfiApplyPostImportStatus(soId, postStatus);
 
   // ถ้าไฟล์นี้มาจากคิวหลายไฟล์: soRecordShipmentRound ปิด modal เองเมื่อบันทึกสำเร็จ (ไม่ปิดถ้า validate
   // ไม่ผ่าน เช่น "ไม่มีรายการที่พร้อมส่ง") — เช็ค modal หลังจากนั้นก่อน mark ว่าบันทึกแล้วแล้วเปิดคิวต่อ
