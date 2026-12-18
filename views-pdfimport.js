@@ -14,10 +14,20 @@
 // ================================================================
 
 function showPdfImportModal() {
-  var html = '<div class="hint" style="margin-bottom:10px">เลือกไฟล์ PDF ใบกำกับภาษี/invoice (ต้องเป็น PDF ที่มีข้อความจริง ไม่ใช่รูปสแกน) — ระบบจะลองดึงข้อมูลแล้วเปิดฟอร์มสร้าง SO พร้อมกรอกให้อัตโนมัติ ตรวจสอบ/แก้ไขได้ก่อนกดบันทึกจริงเสมอ</div>';
-  html += '<input type="file" accept="application/pdf" id="pdfiFileInput" class="inp" onchange="_pdfiOnFileChosen(this,null)">';
+  var html = '<div class="hint" style="margin-bottom:10px">เลือกไฟล์ PDF ใบกำกับภาษี/invoice ได้ทีละไฟล์ หรือเลือกพร้อมกันหลายไฟล์เลยก็ได้ (เช่น 30 ไฟล์) — ระบบจะอ่านให้ครบทุกไฟล์ก่อน แล้วให้ตรวจสอบ/นำเข้าทีละใบเหมือนเดิม (ต้องเป็น PDF ที่มีข้อความจริง ไม่ใช่รูปสแกน)</div>';
+  html += '<input type="file" accept="application/pdf" id="pdfiFileInput" class="inp" multiple onchange="_pdfiOnFilesChosen(this)">';
   html += '<div id="pdfiStatus" style="margin-top:12px;font-size:12.5px;color:var(--text2)"></div>';
   openM('📄 นำเข้าใบกำกับภาษี PDF', html);
+}
+
+// เลือกไฟล์เดียว: ใช้ flow เดิมทุกประการ (_pdfiOnFileChosen) ไม่เปลี่ยนพฤติกรรม
+// เลือกหลายไฟล์: อ่าน/parse ให้ครบทุกไฟล์ก่อน (แสดงความคืบหน้า) แล้วค่อยเปิดหน้าคิวให้ตรวจสอบ/นำเข้าทีละใบ
+// (ยังต้องตรวจสอบและกดยืนยันทีละใบเหมือนเดิมเสมอ — แค่ไม่ต้องกดแนบไฟล์ใหม่ทีละรอบ)
+function _pdfiOnFilesChosen(input) {
+  var files = input.files ? Array.prototype.slice.call(input.files) : [];
+  if (!files.length) return;
+  if (files.length === 1) { _pdfiOnFileChosen(input, null); return; }
+  _pdfiProcessFileQueue(files);
 }
 
 function showPdfImportModalForSO(soId) {
@@ -256,6 +266,120 @@ function _pdfiResolveItem(raw) {
   };
 }
 
+// ---------------------------------------------------------------- คิวนำเข้าหลายไฟล์พร้อมกัน
+
+var _pdfiQueue = [];           // [{ name, status: 'pending'|'reviewing'|'opened'|'committed'|'error', parsed, error, dealerMatch, candidates }]
+var _pdfiQueueActiveIdx = null; // index ของไฟล์ที่กำลังตรวจสอบอยู่ ณ ตอนนี้ (ใช้ mark สถานะตอนกดดำเนินการต่อ)
+
+// อ่าน+parse ทุกไฟล์ทีละไฟล์ตามลำดับ (กันโหลด PDF หลายสิบไฟล์พร้อมกันจนเบราว์เซอร์หน่วง) พร้อมอัปเดตสถานะ
+// ความคืบหน้าไปเรื่อยๆ ระหว่างรอ แล้วค่อยเปิดหน้าคิวให้ตรวจสอบ/นำเข้าทีละใบหลังอ่านครบทุกไฟล์
+function _pdfiProcessFileQueue(files) {
+  var statusEl = document.getElementById('pdfiStatus');
+  var total = files.length;
+  _pdfiQueue = files.map(function(f) { return { name: f.name, status: 'pending', parsed: null, error: null, dealerMatch: null, candidates: [] }; });
+  var chain = Promise.resolve();
+  files.forEach(function(file, idx) {
+    chain = chain.then(function() {
+      if (statusEl) statusEl.textContent = '⏳ กำลังอ่านไฟล์ ' + (idx + 1) + '/' + total + ' — ' + file.name;
+      return ensurePdfJs()
+        .then(function() { return file.arrayBuffer(); })
+        .then(_pdfiExtractLines)
+        .then(function(lines) {
+          var parsed = _pdfiParseInvoice(lines);
+          if (!parsed.items.length) {
+            _pdfiQueue[idx].status = 'error';
+            _pdfiQueue[idx].error = 'ดึงรายการสินค้าไม่สำเร็จ — อาจเป็นรูปสแกน หรือรูปแบบไม่ตรงกับที่รองรับตอนนี้';
+            return;
+          }
+          _pdfiQueue[idx].parsed = parsed;
+          _pdfiQueue[idx].dealerMatch = _pdfiFindDealerMatch(parsed);
+          _pdfiQueue[idx].candidates = _pdfiFindCandidateSOs(_pdfiQueue[idx].dealerMatch, parsed.poNo);
+        })
+        .catch(function(err) {
+          _pdfiQueue[idx].status = 'error';
+          _pdfiQueue[idx].error = (err && err.message) ? err.message : 'เกิดข้อผิดพลาดระหว่างอ่านไฟล์ PDF';
+        });
+    });
+  });
+  chain.then(function() {
+    closeMForce();
+    _pdfiShowQueueList();
+  });
+}
+
+function _pdfiQueueCounts() {
+  var done = 0, errors = 0;
+  _pdfiQueue.forEach(function(q) {
+    if (q.status === 'committed' || q.status === 'opened') done++;
+    if (q.status === 'error') errors++;
+  });
+  return { total: _pdfiQueue.length, done: done, errors: errors };
+}
+
+// หน้าสรุปคิว — แสดงสถานะทุกไฟล์ (สำเร็จ/ดึงไม่ได้/นำเข้าแล้ว) ให้กดตรวจสอบ/นำเข้าทีละใบ
+// ยังคงต้องผ่านหน้าตรวจสอบเดิม (_pdfiShowMatchConfirm) ทุกไฟล์เหมือนไฟล์เดียว ไม่มีการนำเข้าแบบเงียบๆ
+function _pdfiShowQueueList() {
+  var c = _pdfiQueueCounts();
+  var html = '<div class="hint" style="margin-bottom:10px">อ่านไฟล์ครบแล้ว ' + c.total + ' ไฟล์ — กด "ตรวจสอบ" ทีละไฟล์เพื่อตรวจสอบ/นำเข้า (ทุกไฟล์ต้องตรวจสอบก่อนบันทึกเสมอ)</div>';
+  html += '<div style="font-size:12px;color:var(--text2);margin-bottom:8px">เสร็จแล้ว ' + c.done + ' · ดึงข้อมูลไม่ได้ ' + c.errors + ' · เหลืออีก ' + Math.max(0, c.total - c.done - c.errors) + '</div>';
+  _pdfiQueue.forEach(function(q, idx) {
+    html += '<div style="border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px">';
+    html += '<div style="min-width:0;flex:1">';
+    html += '<div style="font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + sanitize(q.name) + '</div>';
+    if (q.status === 'error') {
+      html += '<div style="font-size:11px;color:#b91c1c">⚠️ ' + sanitize(q.error || 'ดึงข้อมูลไม่สำเร็จ') + '</div>';
+    } else if (q.status === 'committed') {
+      html += '<div style="font-size:11px;color:#16a34a">✅ บันทึกส่งมอบแล้ว</div>';
+    } else if (q.status === 'opened') {
+      html += '<div style="font-size:11px;color:#16a34a">✅ เปิดฟอร์มสร้าง SO ให้แล้ว (ตรวจสอบ/กดบันทึกในฟอร์มนั้นต่อให้เสร็จ)</div>';
+    } else {
+      html += '<div style="font-size:11px;color:var(--text2)">' + q.parsed.items.length + ' รายการ' + (q.dealerMatch ? ' · ' + sanitize(q.dealerMatch.name) : ' · ❓ ไม่พบ Dealer') + '</div>';
+    }
+    html += '</div>';
+    if (q.status === 'pending' || q.status === 'reviewing') {
+      html += '<button class="btn bs" onclick="_pdfiQueueReview(' + idx + ')">ตรวจสอบ</button>';
+    }
+    html += '</div>';
+  });
+  html += '<div class="hint" style="margin-top:8px">ปิดหน้าต่างนี้ได้ตามปกติ — กดปุ่ม "📄 ดูคิว PDF" ที่มุมจอกลับมาที่รายการนี้ได้จนกว่าจะครบทุกไฟล์</div>';
+  openM('📄 คิวนำเข้า PDF (' + c.total + ' ไฟล์)', html);
+  _pdfiRenderQueueBadge();
+}
+
+function _pdfiQueueReview(idx) {
+  var q = _pdfiQueue[idx];
+  if (!q || !q.parsed) return;
+  q.status = 'reviewing';
+  _pdfiQueueActiveIdx = idx;
+  closeMForce();
+  _pdfiShowMatchConfirm(q.parsed, q.dealerMatch, q.candidates);
+}
+
+// ป้ายลอยมุมจอ — อยู่นอก modal หลัก เลยยังอยู่ต่อแม้เปิดฟอร์มสร้าง SO/ปิด modal ไปแล้ว ให้กลับมาที่คิวได้ตลอด
+function _pdfiRenderQueueBadge() {
+  _pdfiRemoveQueueBadge();
+  var c = _pdfiQueueCounts();
+  if (!c.total || (c.done + c.errors) >= c.total) return;
+  var el = document.createElement('div');
+  el.id = 'pdfiQueueBadge';
+  el.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:9999;background:var(--card,#1e293b);border:1px solid var(--border,#334155);border-radius:10px;padding:8px 10px;box-shadow:0 2px 10px rgba(0,0,0,.25);font-size:12.5px;display:flex;gap:8px;align-items:center;color:var(--text,#e2e8f0)';
+  el.innerHTML = '<span>📄 คิว PDF ' + c.done + '/' + c.total + ' เสร็จ</span>' +
+    '<button class="btn bs" style="padding:2px 8px" onclick="_pdfiShowQueueList()">ดูคิว</button>' +
+    '<button class="btn bo" style="padding:2px 8px" onclick="_pdfiDismissQueue()" title="ล้างคิว">✕</button>';
+  document.body.appendChild(el);
+}
+
+function _pdfiRemoveQueueBadge() {
+  var el = document.getElementById('pdfiQueueBadge');
+  if (el && el.parentNode) el.parentNode.removeChild(el);
+}
+
+function _pdfiDismissQueue() {
+  _pdfiQueue = [];
+  _pdfiQueueActiveIdx = null;
+  _pdfiRemoveQueueBadge();
+}
+
 // ---------------------------------------------------------------- เคส 1: ยังไม่มี SO (จากหน้า List)
 
 function _pdfiHandleNewFlow(parsed) {
@@ -331,6 +455,13 @@ function _pdfiConfirmMatchChoice() {
   closeMForce();
   if (picked === 'new') {
     _pdfiOpenCreateSOWithPreset(parsed, dealerMatch);
+    // ไฟล์นี้มาจากคิวหลายไฟล์ — เปิดฟอร์มสร้าง SO ให้แล้ว ที่เหลือผู้ใช้กรอก/กดบันทึกเองในฟอร์มนั้น
+    // (ฟอร์มสร้าง SO เป็นฟอร์มกลางที่ใช้ร่วมกับตอนพิมพ์มือ ไม่มี callback แจ้งตอนบันทึกจริงให้คิวนี้)
+    if (_pdfiQueueActiveIdx !== null && _pdfiQueue[_pdfiQueueActiveIdx]) {
+      _pdfiQueue[_pdfiQueueActiveIdx].status = 'opened';
+      _pdfiQueueActiveIdx = null;
+      _pdfiRenderQueueBadge();
+    }
   } else {
     _pdfiShowSoRoundReview(picked, parsed);
   }
@@ -467,4 +598,18 @@ function _pdfiCommitSoRound() {
   _pdfiRoundSoId = null;
   _pdfiRoundParsed = null;
   soRecordShipmentRound(soId, roundItems, doNo, invNo, invDate, note, dueDate);
+
+  // ถ้าไฟล์นี้มาจากคิวหลายไฟล์: soRecordShipmentRound ปิด modal เองเมื่อบันทึกสำเร็จ (ไม่ปิดถ้า validate
+  // ไม่ผ่าน เช่น "ไม่มีรายการที่พร้อมส่ง") — เช็ค modal หลังจากนั้นก่อน mark ว่าบันทึกแล้วแล้วเปิดคิวต่อ
+  if (_pdfiQueueActiveIdx !== null) {
+    var queueIdx = _pdfiQueueActiveIdx;
+    setTimeout(function() {
+      var modalEl = document.getElementById('modal');
+      if (modalEl && !modalEl.classList.contains('show') && _pdfiQueue[queueIdx]) {
+        _pdfiQueue[queueIdx].status = 'committed';
+        _pdfiQueueActiveIdx = null;
+        if (_pdfiQueue.length) _pdfiShowQueueList();
+      }
+    }, 50);
+  }
 }
