@@ -253,6 +253,31 @@ function _pdfiFindCandidateSOs(dealerMatch, poNo) {
   return fuzzy.map(function(s) { return { so: s, reason: 'fuzzy' }; });
 }
 
+// เช็คว่าเลขที่ Invoice/DO จากไฟล์นี้เคยถูกบันทึกไว้แล้วในระบบหรือยัง (ทุกรอบส่งมอบของทุก SO ทั้งระบบ ไม่ใช่
+// แค่ SO ที่จับคู่ได้) — กันไฟล์เดิมถูกนำเข้าซ้ำโดยไม่รู้ตัว (เช่นเผลอเลือกไฟล์เดิมซ้ำตอนเลือกหลายไฟล์พร้อมกัน)
+// แค่เตือน ไม่บล็อก เพราะบางที supplier ออกใบแก้ไข invoice เลขเดิมจริงๆ ก็มี ต้องให้คนตัดสินเองเสมอ
+function _pdfiFindDuplicateImport(parsed) {
+  if (!parsed || (!parsed.invoiceNo && !parsed.doNoRaw)) return null;
+  if (typeof soAllShipmentRounds !== 'function') return null;
+  var invNorm = (parsed.invoiceNo || '').trim().toLowerCase();
+  var doNorm = (parsed.doNoRaw || '').trim().toLowerCase();
+  var rounds = soAllShipmentRounds();
+  for (var i = 0; i < rounds.length; i++) {
+    var r = rounds[i];
+    var rInv = (r.invoiceNumber || '').trim().toLowerCase();
+    var rDo = (r.doNumber || '').trim().toLowerCase();
+    if ((invNorm && rInv && rInv === invNorm) || (doNorm && rDo && rDo === doNorm)) return r;
+  }
+  return null;
+}
+
+function _pdfiDuplicateWarningHtml(dup) {
+  if (!dup) return '';
+  return '<div style="border:1px solid #b45309;background:rgba(180,83,9,.12);border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:12px;color:#b45309">' +
+    '⚠️ เลขที่ Invoice/DO นี้มีบันทึกไว้แล้วที่ SO ' + sanitize(dup.soNumber) + (dup.date ? ' (รอบวันที่ ' + sanitize(dup.date) + ')' : '') +
+    ' — ไฟล์นี้อาจเคยนำเข้าไปแล้ว ตรวจสอบก่อนนำเข้าซ้ำ</div>';
+}
+
 // หา product ในแคตตาล็อกด้วยรหัสสินค้า(SKU)ก่อน แล้วค่อยชื่อ — เหมือนตอนพิมพ์เลือกสินค้าในฟอร์มสร้าง SO ปกติ
 // (ดู _pipeResolveProduct ใน modals.js) ไม่เจอก็ปล่อยเป็นชื่อดิบจาก PDF ไว้ ผู้ใช้เลือก/แก้จาก datalist เองได้
 function _pdfiResolveItem(raw) {
@@ -276,7 +301,7 @@ var _pdfiQueueActiveIdx = null; // index ของไฟล์ที่กำล
 function _pdfiProcessFileQueue(files) {
   var statusEl = document.getElementById('pdfiStatus');
   var total = files.length;
-  _pdfiQueue = files.map(function(f) { return { name: f.name, status: 'pending', parsed: null, error: null, dealerMatch: null, candidates: [] }; });
+  _pdfiQueue = files.map(function(f) { return { name: f.name, status: 'pending', parsed: null, error: null, dealerMatch: null, candidates: [], duplicate: null }; });
   var chain = Promise.resolve();
   files.forEach(function(file, idx) {
     chain = chain.then(function() {
@@ -294,6 +319,7 @@ function _pdfiProcessFileQueue(files) {
           _pdfiQueue[idx].parsed = parsed;
           _pdfiQueue[idx].dealerMatch = _pdfiFindDealerMatch(parsed);
           _pdfiQueue[idx].candidates = _pdfiFindCandidateSOs(_pdfiQueue[idx].dealerMatch, parsed.poNo);
+          _pdfiQueue[idx].duplicate = _pdfiFindDuplicateImport(parsed);
         })
         .catch(function(err) {
           _pdfiQueue[idx].status = 'error';
@@ -334,6 +360,7 @@ function _pdfiShowQueueList() {
       html += '<div style="font-size:11px;color:#16a34a">✅ เปิดฟอร์มสร้าง SO ให้แล้ว (ตรวจสอบ/กดบันทึกในฟอร์มนั้นต่อให้เสร็จ)</div>';
     } else {
       html += '<div style="font-size:11px;color:var(--text2)">' + q.parsed.items.length + ' รายการ' + (q.dealerMatch ? ' · ' + sanitize(q.dealerMatch.name) : ' · ❓ ไม่พบ Dealer') + '</div>';
+      if (q.duplicate) html += '<div style="font-size:11px;color:#b45309">⚠️ ซ้ำกับ SO ' + sanitize(q.duplicate.soNumber) + ' ที่เคยบันทึกไว้แล้ว</div>';
     }
     html += '</div>';
     if (q.status === 'pending' || q.status === 'reviewing') {
@@ -399,7 +426,8 @@ function _pdfiShowMatchConfirm(parsed, dealerMatch, candidates) {
   _pdfiPendingDealerMatch = dealerMatch;
   _pdfiConfirmManualPick = null;
 
-  var html = '<div class="hint" style="margin-bottom:10px">ตรวจสอบการจับคู่ก่อนดำเนินการต่อ — แก้ Dealer ได้ตอนเปิดฟอร์มสร้าง SO หรือเลือก SO เองได้เลยถ้าจับคู่อัตโนมัติผิด/เดาไม่ได้</div>';
+  var html = _pdfiDuplicateWarningHtml(_pdfiFindDuplicateImport(parsed));
+  html += '<div class="hint" style="margin-bottom:10px">ตรวจสอบการจับคู่ก่อนดำเนินการต่อ — แก้ Dealer ได้ตอนเปิดฟอร์มสร้าง SO หรือเลือก SO เองได้เลยถ้าจับคู่อัตโนมัติผิด/เดาไม่ได้</div>';
   html += '<div style="border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:10px">';
   html += '<div style="font-size:12px;color:var(--text2);margin-bottom:4px">Dealer ที่จับคู่ได้ (จาก Tax ID / ชื่อบริษัทในไฟล์)</div>';
   html += '<div style="font-weight:600">' + (dealerMatch ? sanitize(dealerMatch.name) : '❓ ไม่พบ Dealer ที่ตรงกับ "' + sanitize(parsed.dealerName) + '" — จะถามให้สร้างใหม่ตอนบันทึก') + '</div>';
@@ -511,7 +539,8 @@ function _pdfiShowSoRoundReview(soId, parsed) {
   _pdfiRoundParsed = parsed;
 
   var soItems = s.items || [];
-  var html = '<div class="hint" style="margin-bottom:10px">ตรวจสอบก่อนบันทึกส่งมอบรอบนี้ให้ SO ' + sanitize(s.soNumber) + '</div>';
+  var html = _pdfiDuplicateWarningHtml(_pdfiFindDuplicateImport(parsed));
+  html += '<div class="hint" style="margin-bottom:10px">ตรวจสอบก่อนบันทึกส่งมอบรอบนี้ให้ SO ' + sanitize(s.soNumber) + '</div>';
   html += '<div style="display:flex;gap:8px">' +
     '<div style="flex:1"><label class="lbl">เลขที่ DO</label><input id="pdfiR_do" class="inp" value="' + sanitize(parsed.doNoRaw || '') + '"></div>' +
     '<div style="flex:1"><label class="lbl">เลขที่ Invoice</label><input id="pdfiR_inv" class="inp" value="' + sanitize(parsed.invoiceNo || '') + '"></div></div>';
