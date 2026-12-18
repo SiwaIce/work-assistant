@@ -301,7 +301,7 @@ var _pdfiQueueActiveIdx = null; // index ของไฟล์ที่กำล
 function _pdfiProcessFileQueue(files) {
   var statusEl = document.getElementById('pdfiStatus');
   var total = files.length;
-  _pdfiQueue = files.map(function(f) { return { name: f.name, status: 'pending', parsed: null, error: null, dealerMatch: null, candidates: [], duplicate: null }; });
+  _pdfiQueue = files.map(function(f) { return { name: f.name, status: 'pending', parsed: null, error: null, dealerMatch: null, candidates: [], duplicate: null, selected: false, expanded: false }; });
   var chain = Promise.resolve();
   files.forEach(function(file, idx) {
     chain = chain.then(function() {
@@ -334,22 +334,114 @@ function _pdfiProcessFileQueue(files) {
 }
 
 function _pdfiQueueCounts() {
-  var done = 0, errors = 0;
+  var done = 0, errors = 0, skipped = 0;
   _pdfiQueue.forEach(function(q) {
     if (q.status === 'committed' || q.status === 'opened') done++;
-    if (q.status === 'error') errors++;
+    else if (q.status === 'error') errors++;
+    else if (q.status === 'skipped') skipped++;
   });
-  return { total: _pdfiQueue.length, done: done, errors: errors };
+  return { total: _pdfiQueue.length, done: done, errors: errors, skipped: skipped };
 }
 
-// หน้าสรุปคิว — แสดงสถานะทุกไฟล์ (สำเร็จ/ดึงไม่ได้/นำเข้าแล้ว) ให้กดตรวจสอบ/นำเข้าทีละใบ
-// ยังคงต้องผ่านหน้าตรวจสอบเดิม (_pdfiShowMatchConfirm) ทุกไฟล์เหมือนไฟล์เดียว ไม่มีการนำเข้าแบบเงียบๆ
+// ไฟล์ที่ "ปลอดภัยพอ" จะให้ระบบสร้าง/บันทึกให้อัตโนมัติจากหน้าคิวได้เลยโดยไม่ต้องเปิดฟอร์มตรวจทีละอัน —
+// จำกัดเฉพาะกรณีจับคู่ PO ได้ "เป๊ะ" กับ SO เดิมอันเดียวเท่านั้น (เพิ่มรอบส่งมอบให้ SO นั้น ใช้
+// soRecordShipmentRound ตรงๆ ไม่มี confirm()/การสร้าง Dealer ใหม่/ย้ายหน้าเหมือนตอนสร้าง SO ใหม่ จึงวนทำ
+// หลายไฟล์รวดเดียวได้อย่างปลอดภัย) — เคสอื่น (ไม่เจอ Dealer, ไม่เจอ PO ที่ตรง, หรือเจอ PO ใกล้เคียงหลายอัน)
+// ถือว่ากำกวม ต้องให้คนตรวจเอง ไม่ให้ระบบเดาแทน
+function _pdfiQueueEligibleForBulk(q) {
+  return q && q.status === 'pending' && q.parsed && q.dealerMatch &&
+    q.candidates && q.candidates.length === 1 && q.candidates[0].reason === 'exact';
+}
+
+function _pdfiQueueToggleExpand(idx) {
+  var q = _pdfiQueue[idx];
+  if (!q) return;
+  q.expanded = !q.expanded;
+  _pdfiShowQueueList();
+}
+
+function _pdfiQueueToggleSelect(idx, checked) {
+  var q = _pdfiQueue[idx];
+  if (!q) return;
+  q.selected = !!checked;
+}
+
+function _pdfiQueueSelectAllSafe() {
+  _pdfiQueue.forEach(function(q) { if (_pdfiQueueEligibleForBulk(q) && !q.duplicate) q.selected = true; });
+  _pdfiShowQueueList();
+}
+
+function _pdfiQueueSkip(idx) {
+  var q = _pdfiQueue[idx];
+  if (!q) return;
+  q.status = 'skipped';
+  q.selected = false;
+  _pdfiShowQueueList();
+}
+
+function _pdfiQueueSkipAllDuplicates() {
+  _pdfiQueue.forEach(function(q) { if (q.status === 'pending' && q.duplicate) { q.status = 'skipped'; q.selected = false; } });
+  _pdfiShowQueueList();
+}
+
+// รายการสินค้าแบบย่อ ให้ดูได้ในหน้าคิวเลยโดยไม่ต้องกดเข้าหน้าตรวจสอบทีละไฟล์ก่อน
+function _pdfiItemsPreviewHtml(parsed) {
+  var rows = parsed.items.map(function(raw) {
+    var resolved = _pdfiResolveItem(raw);
+    return '<tr><td style="padding:2px 6px;font-size:11px">' + sanitize(raw.code) + '</td>' +
+      '<td style="padding:2px 6px;font-size:11px">' + sanitize(resolved.model) + '</td>' +
+      '<td style="padding:2px 6px;font-size:11px;text-align:right">' + (raw.qty || 0) + '</td>' +
+      '<td style="padding:2px 6px;font-size:11px;text-align:right">' + (raw.unitPrice || 0).toLocaleString() + '</td></tr>';
+  }).join('');
+  return '<table style="width:100%;border-collapse:collapse;margin-top:4px"><thead><tr style="color:var(--text2)">' +
+    '<th style="text-align:left;padding:2px 6px;font-size:10.5px">รหัส</th><th style="text-align:left;padding:2px 6px;font-size:10.5px">สินค้า</th>' +
+    '<th style="text-align:right;padding:2px 6px;font-size:10.5px">จำนวน</th><th style="text-align:right;padding:2px 6px;font-size:10.5px">ราคา/หน่วย</th>' +
+    '</tr></thead><tbody>' + rows + '</tbody></table>';
+}
+
+function _pdfiQueueRowDetailHtml(q) {
+  var parsed = q.parsed;
+  var html = '<div style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--border);font-size:11.5px">';
+  html += '<div>PO จากไฟล์: ' + sanitize(parsed.poNo || '-') + ' · SO ' + sanitize(parsed.soNoRaw || '-') + ' / DO ' + sanitize(parsed.doNoRaw || '-') + ' / Invoice ' + sanitize(parsed.invoiceNo || '-') + '</div>';
+  if (q.candidates && q.candidates.length) {
+    html += '<div style="margin-top:4px">' + (q.candidates[0].reason === 'exact' ? '✅ ตรงกับ SO เดิมแบบเป๊ะ: ' : '⚠️ ใกล้เคียง SO เดิม (ตรวจสอบก่อน): ') +
+      q.candidates.map(function(c) { return sanitize(c.so.soNumber); }).join(', ') + '</div>';
+  } else {
+    html += '<div style="margin-top:4px;color:var(--text2)">ไม่เจอ PO เดิมที่ตรง — จะเป็นการสร้าง SO ใหม่</div>';
+  }
+  html += _pdfiDuplicateWarningHtml(q.duplicate);
+  html += _pdfiItemsPreviewHtml(parsed);
+  html += '</div>';
+  return html;
+}
+
+// หน้าสรุปคิว — แสดงสถานะทุกไฟล์ (สำเร็จ/ดึงไม่ได้/นำเข้าแล้ว/ข้าม) กดขยายดูสรุปย่อได้โดยไม่ต้องเข้าหน้า
+// ตรวจสอบทีละไฟล์ก่อน และติ๊กไฟล์ที่ "จับคู่ PO ได้เป๊ะ" (ไม่กำกวม) ให้ระบบบันทึกส่งมอบให้พร้อมกันหลายไฟล์ได้เลย
+// — ไฟล์ที่กำกวม/ไม่เจอ Dealer ยังคงต้องกด "ตรวจสอบ" แล้วผ่านหน้าตรวจสอบทีละไฟล์เหมือนเดิมเสมอ
 function _pdfiShowQueueList() {
   var c = _pdfiQueueCounts();
-  var html = '<div class="hint" style="margin-bottom:10px">อ่านไฟล์ครบแล้ว ' + c.total + ' ไฟล์ — กด "ตรวจสอบ" ทีละไฟล์เพื่อตรวจสอบ/นำเข้า (ทุกไฟล์ต้องตรวจสอบก่อนบันทึกเสมอ)</div>';
-  html += '<div style="font-size:12px;color:var(--text2);margin-bottom:8px">เสร็จแล้ว ' + c.done + ' · ดึงข้อมูลไม่ได้ ' + c.errors + ' · เหลืออีก ' + Math.max(0, c.total - c.done - c.errors) + '</div>';
+  var eligible = _pdfiQueue.filter(function(q) { return _pdfiQueueEligibleForBulk(q) && !q.duplicate; }).length;
+  var selected = _pdfiQueue.filter(function(q) { return _pdfiQueueEligibleForBulk(q) && q.selected; }).length;
+  var anyDuplicatePending = _pdfiQueue.some(function(q) { return q.status === 'pending' && q.duplicate; });
+
+  var html = '<div class="hint" style="margin-bottom:10px">อ่านไฟล์ครบแล้ว ' + c.total + ' ไฟล์ — กด "▸" เพื่อดูสรุปย่อแต่ละไฟล์ในนี้ได้เลย ไฟล์ที่จับคู่ PO ได้ชัดเจนติ๊กเลือกแล้วกด "บันทึกที่เลือก" พร้อมกันได้ ส่วนไฟล์ที่กำกวม/สร้าง SO ใหม่ยังต้องกด "ตรวจสอบ" ทีละไฟล์</div>';
+  html += '<div style="font-size:12px;color:var(--text2);margin-bottom:8px">เสร็จแล้ว ' + c.done + ' · ข้ามแล้ว ' + c.skipped + ' · ดึงข้อมูลไม่ได้ ' + c.errors + ' · เหลืออีก ' + Math.max(0, c.total - c.done - c.errors - c.skipped) + '</div>';
+
+  if (eligible > 0 || anyDuplicatePending) {
+    html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">';
+    if (eligible > 0) html += '<button class="btn bo" style="padding:4px 10px;font-size:11.5px" onclick="_pdfiQueueSelectAllSafe()">เลือกไฟล์ที่ปลอดภัยทั้งหมด (' + eligible + ')</button>';
+    if (anyDuplicatePending) html += '<button class="btn bo" style="padding:4px 10px;font-size:11.5px" onclick="_pdfiQueueSkipAllDuplicates()">ข้ามไฟล์ที่ซ้ำทั้งหมด</button>';
+    if (selected > 0) html += '<button class="btn bs" style="padding:4px 10px;font-size:11.5px" onclick="_pdfiQueueBulkCommit()">✅ บันทึกที่เลือก (' + selected + ')</button>';
+    html += '</div>';
+  }
+
   _pdfiQueue.forEach(function(q, idx) {
-    html += '<div style="border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;gap:8px">';
+    var eligibleRow = _pdfiQueueEligibleForBulk(q);
+    html += '<div style="border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:6px">';
+    html += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">';
+    html += '<div style="min-width:0;flex:1;display:flex;align-items:center;gap:6px">';
+    if (eligibleRow) html += '<input type="checkbox" ' + (q.selected ? 'checked' : '') + ' onchange="_pdfiQueueToggleSelect(' + idx + ',this.checked)">';
+    if (q.parsed) html += '<button class="btn bo" style="padding:1px 6px;font-size:11px" onclick="_pdfiQueueToggleExpand(' + idx + ')">' + (q.expanded ? '▾' : '▸') + '</button>';
     html += '<div style="min-width:0;flex:1">';
     html += '<div style="font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + sanitize(q.name) + '</div>';
     if (q.status === 'error') {
@@ -358,14 +450,21 @@ function _pdfiShowQueueList() {
       html += '<div style="font-size:11px;color:#16a34a">✅ บันทึกส่งมอบแล้ว</div>';
     } else if (q.status === 'opened') {
       html += '<div style="font-size:11px;color:#16a34a">✅ เปิดฟอร์มสร้าง SO ให้แล้ว (ตรวจสอบ/กดบันทึกในฟอร์มนั้นต่อให้เสร็จ)</div>';
+    } else if (q.status === 'skipped') {
+      html += '<div style="font-size:11px;color:var(--text2)">⏭️ ข้ามไฟล์นี้แล้ว</div>';
     } else {
-      html += '<div style="font-size:11px;color:var(--text2)">' + q.parsed.items.length + ' รายการ' + (q.dealerMatch ? ' · ' + sanitize(q.dealerMatch.name) : ' · ❓ ไม่พบ Dealer') + '</div>';
+      html += '<div style="font-size:11px;color:var(--text2)">' + q.parsed.items.length + ' รายการ' + (q.dealerMatch ? ' · ' + sanitize(q.dealerMatch.name) : ' · ❓ ไม่พบ Dealer') + (eligibleRow ? ' · ✅ จับคู่ PO เป๊ะ' : '') + '</div>';
       if (q.duplicate) html += '<div style="font-size:11px;color:#b45309">⚠️ ซ้ำกับ SO ' + sanitize(q.duplicate.soNumber) + ' ที่เคยบันทึกไว้แล้ว</div>';
     }
-    html += '</div>';
+    html += '</div></div>';
+    html += '<div style="display:flex;gap:4px;flex-shrink:0">';
     if (q.status === 'pending' || q.status === 'reviewing') {
-      html += '<button class="btn bs" onclick="_pdfiQueueReview(' + idx + ')">ตรวจสอบ</button>';
+      html += '<button class="btn bs" style="padding:4px 8px;font-size:12px" onclick="_pdfiQueueReview(' + idx + ')">ตรวจสอบ</button>';
+      html += '<button class="btn bo" style="padding:4px 8px;font-size:12px" onclick="_pdfiQueueSkip(' + idx + ')">ข้าม</button>';
     }
+    html += '</div>';
+    html += '</div>';
+    if (q.expanded && q.parsed) html += _pdfiQueueRowDetailHtml(q);
     html += '</div>';
   });
   html += '<div class="hint" style="margin-top:8px">ปิดหน้าต่างนี้ได้ตามปกติ — กดปุ่ม "📄 ดูคิว PDF" ที่มุมจอกลับมาที่รายการนี้ได้จนกว่าจะครบทุกไฟล์</div>';
@@ -382,15 +481,77 @@ function _pdfiQueueReview(idx) {
   _pdfiShowMatchConfirm(q.parsed, q.dealerMatch, q.candidates);
 }
 
+// สร้าง roundItems เริ่มต้นจากรายการที่ parse ได้ตรงๆ (จับคู่ SKU เดา guess เดียวกับหน้าตรวจสอบรายไฟล์ —
+// ดู _pdfiShowSoRoundReview) ใช้จำนวน/Serial ตามที่อ่านได้จากไฟล์ทั้งหมดโดยไม่ถามผู้ใช้ทีละรายการ เพราะ
+// เป็นเส้นทาง "ปลอดภัย" ที่จับคู่ PO ได้เป๊ะแล้วเท่านั้น (ดู _pdfiQueueEligibleForBulk)
+function _pdfiBuildRoundItemsFromParsed(soId, parsed) {
+  var s = ST.getOne('salesOrders', soId);
+  if (!s) return null;
+  var items = (s.items || []).slice();
+  var roundItems = [];
+  var anyNew = false;
+  parsed.items.forEach(function(raw) {
+    var qty = Math.max(0, Math.round(Number(raw.qty) || 0));
+    if (qty <= 0) return;
+    var resolved = _pdfiResolveItem(raw);
+    var guessIdx = -1;
+    if (resolved.sku) {
+      for (var i = 0; i < items.length; i++) { if (items[i].sku === resolved.sku) { guessIdx = i; break; } }
+    }
+    var sku;
+    if (guessIdx === -1) {
+      sku = resolved.sku || ('pdfi_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7));
+      items.push({ sku: sku, model: resolved.model, qty: qty, unitPrice: resolved.unitPrice });
+      anyNew = true;
+    } else {
+      sku = items[guessIdx].sku;
+    }
+    roundItems.push({ sku: sku, qtyShortage: qty, serials: raw.serials || [] });
+  });
+  if (anyNew) {
+    var updated = ST.update('salesOrders', soId, { items: items });
+    if (typeof syncItemToFirebase === 'function') syncItemToFirebase('salesOrders', updated);
+  }
+  return roundItems;
+}
+
+// บันทึกส่งมอบให้ทุกไฟล์ที่ติ๊กเลือกไว้รวดเดียว — จำกัดเฉพาะไฟล์ที่ผ่าน _pdfiQueueEligibleForBulk เท่านั้น
+// (จับคู่ Dealer+PO เดิมได้เป๊ะๆ อันเดียว ไม่กำกวม) ใช้ soRecordShipmentRound ตรงๆ แบบเดียวกับตอนบันทึกทีละ
+// ไฟล์ผ่านหน้าตรวจสอบ ไม่มี confirm()/เปลี่ยนหน้าเหมือนตอนสร้าง SO ใหม่ จึงวนทำหลายไฟล์ได้อย่างปลอดภัย
+function _pdfiQueueBulkCommit() {
+  var targets = [];
+  _pdfiQueue.forEach(function(q, idx) { if (_pdfiQueueEligibleForBulk(q) && q.selected) targets.push(idx); });
+  if (!targets.length) return;
+  var okCount = 0, failCount = 0;
+  targets.forEach(function(idx) {
+    var q = _pdfiQueue[idx];
+    var parsed = q.parsed;
+    var soId = q.candidates[0].so.id;
+    var s = ST.getOne('salesOrders', soId);
+    if (!s) { failCount++; return; }
+    var roundItems = _pdfiBuildRoundItemsFromParsed(soId, parsed);
+    if (!roundItems || !roundItems.length) { failCount++; return; }
+    var dueSuggest = parsed.dueDateIso || (typeof _soSuggestPaymentDueDate === 'function' ? _soSuggestPaymentDueDate(s.dealerId, parsed.invoiceDateIso || '') : '');
+    soRecordShipmentRound(soId, roundItems, parsed.doNoRaw || '', parsed.invoiceNo || '', parsed.invoiceDateIso || '', 'นำเข้าจาก PDF ใบกำกับภาษี ' + (parsed.invoiceNo || ''), dueSuggest || '');
+    q.status = 'committed';
+    q.selected = false;
+    okCount++;
+  });
+  closeMForce();
+  toast((failCount ? '⚠️ ' : '✅ ') + 'บันทึกส่งมอบสำเร็จ ' + okCount + ' ไฟล์' + (failCount ? (' — ล้มเหลว ' + failCount + ' ไฟล์ (ไม่มีรายการพร้อมส่ง)') : ''));
+  _pdfiShowQueueList();
+}
+
 // ป้ายลอยมุมจอ — อยู่นอก modal หลัก เลยยังอยู่ต่อแม้เปิดฟอร์มสร้าง SO/ปิด modal ไปแล้ว ให้กลับมาที่คิวได้ตลอด
 function _pdfiRenderQueueBadge() {
   _pdfiRemoveQueueBadge();
   var c = _pdfiQueueCounts();
-  if (!c.total || (c.done + c.errors) >= c.total) return;
+  var resolved = c.done + c.errors + c.skipped;
+  if (!c.total || resolved >= c.total) return;
   var el = document.createElement('div');
   el.id = 'pdfiQueueBadge';
   el.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:9999;background:var(--card,#1e293b);border:1px solid var(--border,#334155);border-radius:10px;padding:8px 10px;box-shadow:0 2px 10px rgba(0,0,0,.25);font-size:12.5px;display:flex;gap:8px;align-items:center;color:var(--text,#e2e8f0)';
-  el.innerHTML = '<span>📄 คิว PDF ' + c.done + '/' + c.total + ' เสร็จ</span>' +
+  el.innerHTML = '<span>📄 คิว PDF ' + resolved + '/' + c.total + ' เสร็จ</span>' +
     '<button class="btn bs" style="padding:2px 8px" onclick="_pdfiShowQueueList()">ดูคิว</button>' +
     '<button class="btn bo" style="padding:2px 8px" onclick="_pdfiDismissQueue()" title="ล้างคิว">✕</button>';
   document.body.appendChild(el);
@@ -449,8 +610,23 @@ function _pdfiShowMatchConfirm(parsed, dealerMatch, candidates) {
     '<input class="inp" id="pdfiManualSearch" placeholder="พิมพ์เพื่อค้นหา..." oninput="_pdfiManualSearchSO(this.value)">' +
     '<div id="pdfiManualResults" style="margin-top:6px"></div></div>';
 
-  html += '<button class="btn bp" style="margin-top:14px" onclick="_pdfiConfirmMatchChoice()">ดำเนินการต่อ</button>';
+  html += '<div style="display:flex;gap:8px;margin-top:14px">';
+  html += '<button class="btn bp" style="flex:1" onclick="_pdfiConfirmMatchChoice()">ดำเนินการต่อ</button>';
+  if (_pdfiQueueActiveIdx !== null) html += '<button class="btn bo" onclick="_pdfiSkipActiveQueueItem()">ข้ามไฟล์นี้</button>';
+  html += '</div>';
   openM('🔎 ตรวจสอบก่อนนำเข้า', html);
+}
+
+// ข้ามไฟล์ที่กำลังตรวจสอบอยู่ (เรียกจากหน้าตรวจสอบ/หน้าบันทึกรอบส่งมอบ เมื่อเปิดมาจากคิวหลายไฟล์เท่านั้น) —
+// เคลียร์ state ที่ค้างไว้แล้วกลับไปหน้าคิวให้เลย ไม่ต้องกดปิด modal เองแล้วไปกดปุ่ม "ดูคิว" ต่อ
+function _pdfiSkipActiveQueueItem() {
+  if (_pdfiQueueActiveIdx === null) return;
+  var idx = _pdfiQueueActiveIdx;
+  _pdfiPendingParsed = null; _pdfiPendingDealerMatch = null; _pdfiConfirmManualPick = null;
+  _pdfiRoundSoId = null; _pdfiRoundParsed = null;
+  _pdfiQueueActiveIdx = null;
+  closeMForce();
+  _pdfiQueueSkip(idx);
 }
 
 function _pdfiManualSearchSO(q) {
@@ -575,7 +751,10 @@ function _pdfiShowSoRoundReview(soId, parsed) {
   });
   html += '</div></div>';
   html += '<div class="hint" style="margin-top:6px">ส่งไม่ครบทุกรายการก็บันทึกได้ — SO จะกลายเป็น "ส่งมอบบางส่วน" แล้วนำเข้ารอบถัดไปมาบันทึกส่วนที่เหลือได้อีก</div>';
-  html += '<button class="btn bp" style="margin-top:14px" onclick="_pdfiCommitSoRound()">✓ บันทึกส่งมอบรอบนี้</button>';
+  html += '<div style="display:flex;gap:8px;margin-top:14px">';
+  html += '<button class="btn bp" style="flex:1" onclick="_pdfiCommitSoRound()">✓ บันทึกส่งมอบรอบนี้</button>';
+  if (_pdfiQueueActiveIdx !== null) html += '<button class="btn bo" onclick="_pdfiSkipActiveQueueItem()">ข้ามไฟล์นี้</button>';
+  html += '</div>';
 
   openM('📄 บันทึกส่งมอบจาก PDF — ' + sanitize(s.soNumber), html);
 }
