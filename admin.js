@@ -278,7 +278,9 @@ function rAdmin(el) {
     '</div></div>' +
     
     '</div>' +
-    
+
+    renderHiddenMenusSettingsHTML() +
+
     // Reset + Preview
     '<div class="bg"><button class="btn bo" onclick="resetAppearance()">🔄 Reset Default</button></div>' +
     
@@ -2045,6 +2047,55 @@ var SALES_LINK_MENU_GROUPS = [
     {id:'auditLog', name:'📜 Audit Log'}, {id:'admin', name:'⚙️ ตั้งค่า (Admin)'}
   ]}
 ];
+
+// ================================================================
+// ซ่อนเมนู — การ์ดในแท็บ "หน้าตา" ให้เจ้าของแอปเลือกซ่อนเมนูที่ไม่ค่อยได้ใช้ออกจาก sidebar เอง (2026-12-20)
+// ตัวรายการ/การเก็บค่าจริงอยู่ใน app.js (HIDEABLE_MENU_GROUPS, getHiddenMenus/saveHiddenMenus/applyHiddenMenus)
+// ================================================================
+function renderHiddenMenusSettingsHTML() {
+  var hidden = (typeof getHiddenMenus === 'function') ? getHiddenMenus() : [];
+  var byId = {};
+  (typeof APP_MENU_REGISTRY !== 'undefined' ? APP_MENU_REGISTRY : []).forEach(function(m) { byId[m.id] = m; });
+  var groups = typeof HIDEABLE_MENU_GROUPS !== 'undefined' ? HIDEABLE_MENU_GROUPS : [];
+
+  var h = '<div class="card" style="margin-top:14px"><h2>👁️ เมนูที่แสดงใน Sidebar</h2>';
+  h += '<p style="font-size:.68rem;color:var(--text2);margin-bottom:8px">ติ๊กออกเพื่อซ่อนเมนูที่ไม่ค่อยได้ใช้ — เมนูที่ซ่อนจะไม่โชว์ใน Sidebar และ Favorites แต่ยังค้นหาเจอผ่าน 🔍 Ctrl+K ได้เสมอ (จะมีคำว่า "ซ่อนอยู่" กำกับ)</p>';
+  h += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:10px">';
+  groups.forEach(function(g) {
+    h += '<div style="background:var(--bg2);border-radius:8px;padding:10px 12px">';
+    h += '<div style="font-size:.68rem;font-weight:700;color:var(--text2);margin-bottom:6px">' + sanitize(g.label) + '</div>';
+    g.ids.forEach(function(id) {
+      var m = byId[id];
+      if (!m) return;
+      h += '<label style="display:flex;gap:6px;align-items:center;font-size:.72rem;padding:2px 0">' +
+        '<input type="checkbox" class="hm-menu-chk" value="' + id + '" style="width:auto" ' + (hidden.indexOf(id) === -1 ? 'checked' : '') + '>' +
+        sanitize(m.icon + ' ' + m.name) + '</label>';
+    });
+    h += '</div>';
+  });
+  h += '</div>';
+  h += '<div style="display:flex;gap:8px;flex-wrap:wrap">';
+  h += '<button class="btn bp bsm" onclick="saveHiddenMenusFromAdmin()">💾 บันทึก</button>';
+  h += '<button class="btn bo bsm" onclick="resetHiddenMenus()">↩️ แสดงทุกเมนู (Reset)</button>';
+  h += '</div></div>';
+  return h;
+}
+
+function saveHiddenMenusFromAdmin() {
+  var checks = document.querySelectorAll('.hm-menu-chk');
+  var hidden = [];
+  for (var i = 0; i < checks.length; i++) if (!checks[i].checked) hidden.push(checks[i].value);
+  saveHiddenMenus(hidden);
+  toast('👁️ บันทึกเมนูที่แสดงแล้ว');
+  render();
+}
+
+function resetHiddenMenus() {
+  if (!confirm('แสดงเมนูทั้งหมดกลับมาเหมือนเดิม?')) return;
+  saveHiddenMenus([]);
+  toast('↩️ แสดงเมนูครบทุกอันแล้ว');
+  render();
+}
 
 var SALES_LINK_DATA_TYPES = [
   {id:'dealers', name:'🏪 Dealers'},

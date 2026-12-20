@@ -912,6 +912,7 @@ if (fn) {
     updWlBdg();
     if (typeof renderFavorites === 'function') renderFavorites();
     if (typeof renderFrequentMenus === 'function') renderFrequentMenus();
+    if (typeof applyHiddenMenus === 'function') applyHiddenMenus();
   checkBackupReminder();
   if (typeof updateDealerScopeBadge === 'function') updateDealerScopeBadge();
   // ซิงก์ไฮไลท์แถบล่างมือถือทุกครั้งที่ render() จบ ไม่ใช่แค่ตอนกดผ่าน mbGo() — กันแถบล่างค้างจุดเดิมตอน
@@ -1219,10 +1220,13 @@ function doSearch() {
 
   // เมนู — อ่านจาก registry กลาง จะได้ไม่ตกหล่นเวลาเพิ่มเมนูใหม่
   if (typeof APP_MENU_REGISTRY !== 'undefined') {
+    // เมนูที่ผู้ใช้ซ่อนไว้เอง (ตั้งค่า > หน้าตา) ยังค้นหาเจอตรงนี้เสมอ — แค่จางลง + บอกว่า "ซ่อนอยู่" กันเข้าไม่ถึงเลย
+    var hiddenMenusForSearch = (typeof getHiddenMenus === 'function') ? getHiddenMenus() : [];
     APP_MENU_REGISTRY.forEach(function(m) {
       if (!_may(m.id)) return;
       if ((m.name || '').toLowerCase().indexOf(q) === -1) return;
-      items.push({type:'⚡ เมนู', title:(m.icon || '') + ' ' + m.name, sub:'ไปที่หน้านี้', act:"go('" + m.id + "')"});
+      var isHiddenMenu = hiddenMenusForSearch.indexOf(m.id) !== -1;
+      items.push({type:'⚡ เมนู' + (isHiddenMenu ? ' · ซ่อนอยู่' : ''), title:(m.icon || '') + ' ' + m.name, sub:'ไปที่หน้านี้', act:"go('" + m.id + "')", dim: isHiddenMenu});
     });
   }
   if (!_gvBlocked) {
@@ -1332,7 +1336,7 @@ function doSearch() {
 
   items = items.slice(0, 20);
   r.innerHTML = items.length
-    ? items.map(function(i, n) { return '<div class="search-item' + (n === 0 ? ' si-active' : '') + '" data-idx="' + n + '" onclick="closeSearch();'+i.act+'"><div class="si-type">'+i.type+'</div><div class="si-title">'+sanitize(i.title||'')+'</div><div class="si-sub">'+sanitize(i.sub||'')+'</div></div>'; }).join('')
+    ? items.map(function(i, n) { return '<div class="search-item' + (n === 0 ? ' si-active' : '') + '" data-idx="' + n + '"' + (i.dim ? ' style="opacity:.6"' : '') + ' onclick="closeSearch();'+i.act+'"><div class="si-type">'+i.type+'</div><div class="si-title">'+sanitize(i.title||'')+'</div><div class="si-sub">'+sanitize(i.sub||'')+'</div></div>'; }).join('')
     : '<div class="empty"><p>ไม่พบผลลัพธ์</p></div>';
 }
 
@@ -2200,7 +2204,8 @@ function getPipeModelSummary(p) {
 // ================================================================
 function showEditFavorites() {
   var favs = getFavorites();
-  var ALL_MENU_ITEMS = APP_MENU_REGISTRY.concat(APP_MENU_ACTIONS);
+  var hiddenForPicker = getHiddenMenus();
+  var ALL_MENU_ITEMS = APP_MENU_REGISTRY.concat(APP_MENU_ACTIONS).filter(function(item) { return hiddenForPicker.indexOf(item.id) === -1; });
 
   var h = '<div style="max-width:400px">';
   h += '<div style="font-size:13px;color:var(--text2);margin-bottom:10px">กดเลือกเมนูที่ใช้บ่อย (แนะนำ 3-6 อัน)</div>';
@@ -2274,6 +2279,61 @@ function saveFavorites(list) {
 }
 
 // ================================================================
+// ซ่อนเมนู — ตั้งค่า > หน้าตา ให้ผู้ใช้เลือกซ่อนเมนูที่ไม่ค่อยได้ใช้ออกจาก sidebar เอง (2026-12-20)
+// จัดกลุ่มเหมือน sidebar จริงใน index.html (เฉพาะเมนูที่มี data-v ใน sidebar จริงเท่านั้น — เมนูที่เข้าถึง
+// ผ่าน action ตรงๆ เช่น LINE Message/Presentation ไม่อยู่ใน sidebar group อยู่แล้วเลยไม่ต้องมีในนี้)
+// ค่าเริ่มต้นคือไม่ซ่อนอะไรเลย — เก็บเป็น array ของ id ใน localStorage แบบเดียวกับ favorites ข้างบน
+// (plain array ไม่มี .id รายชิ้น → เซฟ/อ่านผ่าน doc '_data' เดียว ไม่ใช่ sync อัตโนมัติแบบ array-of-object)
+// ================================================================
+var HIDEABLE_MENU_GROUPS = [
+  { label: '📌 หลัก', ids: ['today','customerUpdates','salesOverview','dealers','customerSummary','pipeline','pipelineTeam','pipeBoard','pipeDash','mondayMeeting','runrate','djiProjects','salesOrders','worklist','djiLedger','serialSearch'] },
+  { label: '📋 งาน', ids: ['tasks','prospectList','visitPlan','teamVisitPlan','notes','meetings','calendar','announcements'] },
+  { label: '📊 ข้อมูล', ids: ['forecastComparison','visits','followup','forecast','report','dashboard'] },
+  { label: '🔧 เครื่องมือ', ids: ['leads','emailDrafts','feedback'] },
+  { label: '📦 สินค้าและราคา', ids: ['products','stock','stockBatchReceive','productBundles','productDemo','productImport'] },
+  { label: '🎯 ติดตาม', ids: ['kpi','customKpi','monthlyGoal','demoTracker','kpiScorecard','quotationV2','knowledge'] },
+  { label: '⚙️ ระบบ', ids: ['exports','health','reminders','customerUpdateHistory','auditLog'] }
+];
+// เมนูนี้ซ่อนไม่ได้เด็ดขาด — กันผู้ใช้ล็อกตัวเองออกจากหน้าตั้งค่า
+var MENU_NEVER_HIDDEN = ['admin'];
+
+function getHiddenMenus() {
+  var saved = localStorage.getItem('v7_hiddenMenus');
+  if (!saved) return [];
+  try {
+    var list = JSON.parse(saved);
+    if (!Array.isArray(list)) return [];
+    return list.filter(function(id) { return MENU_NEVER_HIDDEN.indexOf(id) === -1; });
+  } catch (e) { return []; }
+}
+
+function saveHiddenMenus(list) {
+  list = (list || []).filter(function(id) { return MENU_NEVER_HIDDEN.indexOf(id) === -1; });
+  localStorage.setItem('v7_hiddenMenus', JSON.stringify(list));
+  try {
+    if (typeof db !== 'undefined' && CURRENT_USER && SYNC_ENABLED) {
+      db.collection('users').doc(CURRENT_USER.uid).collection('hiddenMenus').doc('_data').set({ value: list });
+    }
+  } catch (e) {}
+  applyHiddenMenus();
+  if (typeof renderFavorites === 'function') renderFavorites();
+}
+
+// ซ่อน/คืน .nl ใน sidebar จริงตามรายการที่ผู้ใช้เลือกไว้ — เรียกทุกครั้งที่ render() (เหมือน renderFavorites())
+// และทุกครั้งที่บันทึกค่าใหม่ ข้ามไปเฉยๆ ถ้าอยู่ในโหมดลิงก์เซล/Guest view เพราะโหมดนั้นมี allow-list ของตัวเอง
+// อยู่แล้ว (applySalesLinkMenuGating/applyGuestViewMenuGating) ไม่ควรให้ preference ส่วนตัวของเจ้าของแอปไป
+// ทับ/คืนเมนูที่ถูกจำกัดสิทธิ์ไว้
+function applyHiddenMenus() {
+  if (typeof SALES_MODE !== 'undefined' && SALES_MODE) return;
+  if (typeof GUEST_VIEW_READONLY !== 'undefined' && GUEST_VIEW_READONLY) return;
+  var hiddenSet = {};
+  getHiddenMenus().forEach(function(id) { hiddenSet[id] = true; });
+  document.querySelectorAll('#sidebar .nl[data-v]').forEach(function(el) {
+    el.style.display = hiddenSet[el.getAttribute('data-v')] ? 'none' : '';
+  });
+}
+
+// ================================================================
 // เมนูใช้บ่อย — คำนวณอัตโนมัติจากจำนวนครั้งที่กดเข้าเมนูนั้นๆ (นับเฉพาะเมนูหลักใน APP_MENU_REGISTRY/
 // APP_MENU_ACTIONS ไม่นับหน้า detail ย่อยที่ไปกับ go() เหมือนกัน เช่น soDetail/dealerDetail) เก็บเป็น
 // {id: count} ใน localStorage ล้วนๆ ไม่ผ่าน ST/sync เพราะเป็นพฤติกรรมส่วนตัวของเบราว์เซอร์นี้ ไม่ต้องแชร์ทีม
@@ -2338,6 +2398,13 @@ function renderFavorites() {
   if (typeof GUEST_VIEW_READONLY !== 'undefined' && GUEST_VIEW_READONLY) {
     var allowedFav = (typeof GUEST_VIEW_ALLOWED_MENUS !== 'undefined' && GUEST_VIEW_ALLOWED_MENUS) || ['stock', 'salesOrders'];
     favs = favs.filter(function(f) { return allowedFav.indexOf(f) !== -1; });
+  }
+
+  // เมนูที่ผู้ใช้ซ่อนเองไว้ (ตั้งค่า > หน้าตา > เมนูที่แสดงใน Sidebar) ไม่โชว์ในแถบ Favorites ด้วย — ไม่ลบออก
+  // จาก favorites ที่เก็บไว้จริง (แค่กรองตอนแสดงผล) เผื่อผู้ใช้เลิกซ่อนทีหลังแล้วอยากให้กลับมาเหมือนเดิม
+  if (typeof getHiddenMenus === 'function') {
+    var hiddenFav = getHiddenMenus();
+    favs = favs.filter(function(f) { return hiddenFav.indexOf(f) === -1; });
   }
 
   var h = '';
