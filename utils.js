@@ -1388,6 +1388,37 @@ function salesOverviewSaleNames() {
   return Object.keys(set).sort();
 }
 
+// เซลที่ "รับผิดชอบยอดขาย" ของ SO ใบนี้ — ต่าง จาก s.saleName (คนที่กดสร้าง SO ใน log) โดยตั้งใจ ใช้สำหรับ
+// รายงานยอดขายตามเซล (ยอดขายตาม Invoice) เท่านั้น ค่าเริ่มต้นตอนสร้าง SO มาจาก dealer.saleName ตอนนั้น แต่
+// แก้ไขทีหลังได้อิสระที่ฟอร์มแก้ไข SO (ไม่เปลี่ยนตามถ้า dealer ย้ายเซลภายหลัง — กัน snapshot ย้อนหลังผิดคน)
+function soEffectiveSaleOwner(s) {
+  if (s && s.saleOwner) return s.saleOwner;
+  var d = (s && s.dealerId) ? ST.getOne('dealers', s.dealerId) : null;
+  return (d && d.saleName) || '';
+}
+
+// จับคู่ชื่อเซลที่ parse ได้จาก PDF invoice (ไม่ sensitive ต่อตัวพิมพ์เล็กใหญ่/ช่องว่าง) กับชื่อ alias ที่
+// เคยจำไว้ก่อน แล้วค่อย fallback ไปเทียบกับชื่อเซลจริงในระบบ (เผื่อสะกดตรงกันเป๊ะอยู่แล้วไม่ต้องถาม)
+function _saleAliasKey(raw) { return (raw || '').trim().toLowerCase().replace(/\s+/g, ' '); }
+function resolveSaleNameFromRaw(raw) {
+  var key = _saleAliasKey(raw);
+  if (!key) return '';
+  var cfg = getConfig();
+  var aliases = cfg.saleNameAliases || {};
+  if (aliases[key]) return aliases[key];
+  var known = salesOverviewSaleNames();
+  var exact = known.filter(function(n) { return _saleAliasKey(n) === key; })[0];
+  return exact || '';
+}
+function rememberSaleNameAlias(raw, saleName) {
+  var key = _saleAliasKey(raw);
+  if (!key || !saleName) return;
+  var cfg = getConfig();
+  cfg.saleNameAliases = cfg.saleNameAliases || {};
+  cfg.saleNameAliases[key] = saleName;
+  saveConfig(cfg);
+}
+
 function computeSalesOverview(scope, subValue, period) {
   var cfg = getConfig();
   var dealers = salesOverviewScopeDealers(scope, subValue);

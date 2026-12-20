@@ -3161,11 +3161,16 @@ function saveCreateSO() {
     runrateProjectId: runrateId ? ((ST.getOne('runrate', runrateId) || {}).projectId || '') : '',
     prNumber: '', poNumber: '', invoiceNumber: '', invoiceDate: '', doNumber: '', expectedDelivery: '',
     status: 'po_received', items: items, saleName: cfg.saleName||'',
+    // เซลที่รับผิดชอบยอดขาย (ใช้ในรายงานยอดขายตาม Invoice) — ตั้งต้นจากเซลที่ dealer คนนี้ถูกตั้งค่าไว้ตอน
+    // สร้าง SO ใบนี้ ต่าง จาก s.saleName ด้านบน (คนที่กดสร้าง) โดยตั้งใจ — ดู soEffectiveSaleOwner (utils.js)
+    // window._pdfiPendingSaleOwner มาจาก flow นำเข้า PDF ที่ parse ชื่อเซลจากบิลได้ (ดู views-pdfimport.js)
+    saleOwner: (typeof window !== 'undefined' && window._pdfiPendingSaleOwner) || (dealer ? dealer.saleName || '' : ''),
     logs: [{ date: _td(), action: pendingSoNumber ? '📄 ส่งรายละเอียดให้ Sales Support (รอเลข SO)' : '📄 สร้าง SO / ได้รับ PO', note: note||'', by: cfg.saleName||'' }],
     createdAt: now, updatedAt: now,
     sourceTaskId: (typeof _pendingLinkTaskId !== 'undefined' && _pendingLinkTaskId) || ''
   };
 
+  if (typeof window !== 'undefined') window._pdfiPendingSaleOwner = null;
   var saved = ST.add('salesOrders', obj);
   if (typeof syncItemToFirebase === 'function') syncItemToFirebase('salesOrders', saved);
   if (typeof addAuditLog === 'function') addAuditLog('create_so', 'salesOrder', saved.id, soNumber, dealerId, obj.dealerName);
@@ -4088,6 +4093,18 @@ function showSOEditModal(soId) {
   html += '<div style="display:flex;gap:8px">';
   html += '<div style="flex:1"><label class="lbl">Dealer</label><select id="soE_dealer" class="inp" onchange="_soEditDealerChanged(this.value)">' + dOpts + '</select></div>';
   html += '</div>';
+  // เซลที่รับผิดชอบยอดขาย (ไม่ใช่ s.saleName ที่เป็น log คนสร้าง) — ค่าเริ่มต้นมาจาก dealer.saleName ตอนสร้าง
+  // SO แต่แก้ไขอิสระได้ที่นี่ ใช้ในรายงานยอดขายตาม Invoice (soEffectiveSaleOwner, utils.js)
+  (function() {
+    var names = (typeof salesOverviewSaleNames === 'function' ? salesOverviewSaleNames() : []);
+    var cur = s.saleOwner || (ST.getOne('dealers', s.dealerId) || {}).saleName || '';
+    var opts = '<option value="">-- ไม่ระบุ --</option>';
+    var found = false;
+    names.forEach(function(n) { if (n === cur) found = true; opts += '<option value="' + sanitize(n) + '"' + (n === cur ? ' selected' : '') + '>' + sanitize(n) + '</option>'; });
+    if (cur && !found) opts += '<option value="' + sanitize(cur) + '" selected>' + sanitize(cur) + '</option>';
+    html += '<div><label class="lbl">👤 เซลที่รับผิดชอบยอดขาย <span style="font-size:10px;color:var(--text2)">(ใช้ในรายงานยอดขายตาม Invoice — ย้ายเซลดูแล Dealer ทีหลังไม่กระทบ SO ใบนี้)</span></label>' +
+      '<select id="soE_saleOwner" class="inp">' + opts + '</select></div>';
+  })();
   // อ้างอิงใบเสนอราคา — เดิมหน้านี้แสดงเป็น link แก้ไม่ได้ เพิ่มให้เลือก/เปลี่ยนได้เผื่อ revise ราคาใหม่แล้วต้อง
   // ย้าย SO ไปผูกใบเสนอราคาใบใหม่แทนใบเดิม (ยกเลิกลิงก์ได้ด้วยถ้าเลือก "ไม่ผูก")
   html += '<div><label class="lbl">ใบเสนอราคา <span style="font-size:10px;color:var(--text2)">(อ้างอิงใบเสนอราคาที่ผูกกับ SO นี้ — เปลี่ยนได้เมื่อมีการ revise ราคาใหม่)</span></label>' +
@@ -4228,6 +4245,7 @@ function saveSOEdit(soId) {
     doNumber:         (document.getElementById('soE_doNum')||{}).value || '',
     dealerId:         dealerId,
     dealerName:       dealer ? dealer.name : s.dealerName,
+    saleOwner:        (document.getElementById('soE_saleOwner')||{}).value || '',
     customerPO:       (document.getElementById('soE_po')||{}).value || '',
     customerPODate:   (document.getElementById('soE_poDate')||{}).value || '',
     prNumber:         (document.getElementById('soE_pr')||{}).value || '',

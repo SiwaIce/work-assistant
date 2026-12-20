@@ -41,6 +41,7 @@ var APP_SHELL = [
   './views-kpiplan.js',
   './views-salesoverview.js',
   './views-salesanalytics.js',
+  './views-salesinvoicereport.js',
   './views-so.js',
   './views-pdfimport.js',
   './views-runrate.js',
