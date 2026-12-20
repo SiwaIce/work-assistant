@@ -130,7 +130,10 @@ function _pdfiParseInvoice(lines) {
   var mSoDo     = findLine(/SO No\.\/DO No\.\s+(\S+)\/(\S+)/);
   // PO No. อาจว่างเปล่า (ไม่อ้างอิง PO ของลูกค้า) แล้วตามด้วย "Credit Rep." ติดกันทันทีบนบรรทัดเดียวกัน — ใช้
   // (.*?) ไม่ใช่ (.+?) ไม่งั้นจับคำว่า "Credit" (คำแรกของป้ายถัดไป) มาเป็นเลข PO ผิดๆ เวลา PO ว่าง
-  var mPo       = findLine(/PO No\.\s+(.*?)\s*(?:Credit Rep\.|$)/);
+  // "Credit Rep." คือชื่อเซลที่ดูแลการขายใบนี้ (ผู้แทนขาย) — ดึงมาด้วยเพื่อจับคู่เซลในระบบอัตโนมัติ
+  // (ดู _pdfiResolveSaleOwner) ลองจับคู่กับ Credit Rep. ก่อน ไม่เจอค่อย fallback regex เดิมที่ไม่ดึงชื่อ
+  var mPoRep    = findLine(/PO No\.\s+(.*?)\s*Credit Rep\.\s*(.+)$/);
+  var mPo       = mPoRep || findLine(/PO No\.\s+(.*?)\s*(?:Credit Rep\.|$)/);
   var mCustCode = findLine(/Customer Code\s+(\S+)/);
   var mDealer   = findLine(/ชื่อ\/Name\s+(.+?)\s+(?:\d[\d\-]{7,}|วันที่\/Date)/);
   var mTaxId    = findLine(/Tax ID\.\s+(\S+)/);
@@ -191,8 +194,45 @@ function _pdfiParseInvoice(lines) {
     dealerName: mDealer ? mDealer[1].trim() : '',
     taxId: mTaxId ? mTaxId[1] : '',
     paymentTerm: mPayTerm ? mPayTerm[1].trim() : '',
+    saleRepRaw: mPoRep ? mPoRep[2].trim() : '',
     items: items
   };
+}
+
+// จับคู่ชื่อเซลที่ parse ได้จากช่อง Credit Rep. กับเซลในระบบ — เจอ alias ที่เคยจำไว้/ชื่อตรงเป๊ะก็ใช้เลย ไม่
+// เจอก็ fallback ไปใช้เซลที่ dealer ถูกตั้งค่าไว้ (needsMap:true ให้ผู้เรียกถามผู้ใช้ว่าชื่อนี้คือใคร)
+function _pdfiResolveSaleOwner(parsed, dealerMatch) {
+  var raw = (parsed && parsed.saleRepRaw || '').trim();
+  var dealerDefault = (dealerMatch && dealerMatch.saleName) || '';
+  if (!raw) return { value: dealerDefault, needsMap: false, raw: '' };
+  var mapped = (typeof resolveSaleNameFromRaw === 'function') ? resolveSaleNameFromRaw(raw) : '';
+  if (mapped) return { value: mapped, needsMap: false, raw: raw };
+  return { value: dealerDefault, needsMap: true, raw: raw };
+}
+
+// ถามผู้ใช้ว่าชื่อเซลที่ parse ได้ (ไม่ตรงกับใครในระบบ) คือใคร แล้วค่อยเรียก onResolved(saleOwnerName) ต่อ —
+// ใช้เฉพาะ flow ไฟล์เดียวที่มีคนนั่งตรวจอยู่หน้าจอเท่านั้น (ไม่ใช้ในคิวหลายไฟล์ที่รันอัตโนมัติ กันค้าง)
+// เลือกแล้วจะจำ alias ไว้ (rememberSaleNameAlias) ให้จับคู่เองได้เลยครั้งถัดไปไม่ต้องถามซ้ำ
+var _pdfiSaleOwnerCtx = null;
+function _pdfiResolveSaleOwnerAndProceed(parsed, dealerMatch, onResolved) {
+  var r = _pdfiResolveSaleOwner(parsed, dealerMatch);
+  if (!r.needsMap) { onResolved(r.value); return; }
+  var names = (typeof salesOverviewSaleNames === 'function' ? salesOverviewSaleNames() : []);
+  var html = '<div class="hint" style="margin-bottom:10px">พบชื่อเซลในบิล (Credit Rep.): <b>"' + sanitize(r.raw) + '"</b> — ไม่ตรงกับชื่อเซลคนไหนในระบบ เลือกว่าเป็นใคร (จะจำไว้ให้จับคู่เองครั้งถัดไป)</div>';
+  html += '<select id="pdfiSaleOwnerSel" class="inp"><option value="">-- ใช้เซลของ Dealer แทน (' + sanitize(r.value || 'ไม่ระบุ') + ') --</option>' +
+    names.map(function(n) { return '<option value="' + sanitize(n) + '">' + sanitize(n) + '</option>'; }).join('') + '</select>';
+  html += '<button class="btn bp btn-full" style="margin-top:12px" onclick="_pdfiConfirmSaleOwnerMap()">✅ ยืนยัน</button>';
+  _pdfiSaleOwnerCtx = { raw: r.raw, fallback: r.value, onResolved: onResolved };
+  openM('👤 จับคู่ชื่อเซลจากบิล', html);
+}
+function _pdfiConfirmSaleOwnerMap() {
+  var ctx = _pdfiSaleOwnerCtx; _pdfiSaleOwnerCtx = null;
+  if (!ctx) return;
+  var sel = document.getElementById('pdfiSaleOwnerSel');
+  var picked = sel ? sel.value : '';
+  if (picked && typeof rememberSaleNameAlias === 'function') rememberSaleNameAlias(ctx.raw, picked);
+  closeMForce();
+  ctx.onResolved(picked || ctx.fallback || '');
 }
 
 // ---------------------------------------------------------------- จับคู่ Dealer / สินค้า / PO ซ้ำ
@@ -572,6 +612,9 @@ function _pdfiCreateNewSOFromParsed(dealerMatch, parsed) {
     deliveryAddress: '', paymentTerm: '', pendingSoNumber: false, runrateId: '', runrateProjectId: '',
     prNumber: '', poNumber: '', invoiceNumber: '', invoiceDate: '', doNumber: '', expectedDelivery: '',
     status: 'po_received', items: items, saleName: cfg.saleName || '',
+    // คิวหลายไฟล์รันอัตโนมัติไม่มีคนนั่งตรวจ — ใช้ resolve แบบเงียบเท่านั้น (ไม่เจอ alias ก็ fallback ไปเซล
+    // ของ dealer เลย ไม่ถามผู้ใช้กลางคิว) แก้เซลผิดทีหลังได้ที่ฟอร์มแก้ไข SO
+    saleOwner: _pdfiResolveSaleOwner(parsed, dealerMatch).value,
     logs: [{ date: _td(), action: '📄 สร้าง SO / ได้รับ PO', note: 'นำเข้าจาก PDF ใบกำกับภาษี ' + (parsed.invoiceNo || '') + ' (สร้างจากหน้าคิวนำเข้าหลายไฟล์)', by: cfg.saleName || '' }],
     createdAt: now, updatedAt: now, sourceTaskId: ''
   };
@@ -787,16 +830,21 @@ function _pdfiConfirmMatchChoice() {
 // เปิดฟอร์มสร้าง SO ตัวจริง (showCreateSOModal เดิม) พร้อมกรอก Dealer/PO/รายการสินค้าให้ — รายการสินค้าดึง
 // จากแคตตาล็อกเหมือนพิมพ์เลือกเองทุกประการ (ดู _pdfiResolveItem) ทุกช่องแก้ไขได้ตามปกติก่อนกด "สร้าง SO"
 function _pdfiOpenCreateSOWithPreset(parsed, dealerMatch) {
-  var presetItems = parsed.items.map(_pdfiResolveItem);
-  showCreateSOModal({
-    dealerId: dealerMatch ? dealerMatch.id : '',
-    dealerName: parsed.dealerName,
-    customerPO: parsed.poNo,
-    customerPODate: parsed.invoiceDateIso,
-    presetItems: presetItems
+  // ถามจับคู่ชื่อเซล (Credit Rep.) ก่อนเปิดฟอร์มเสมอถ้ายังไม่รู้จัก — เปิดฟอร์มสร้าง SO ต่อหลังได้คำตอบ/
+  // ตัดสินใจ fallback แล้วเท่านั้น (saveCreateSO อ่านค่าจาก window._pdfiPendingSaleOwner)
+  _pdfiResolveSaleOwnerAndProceed(parsed, dealerMatch, function(saleOwner) {
+    window._pdfiPendingSaleOwner = saleOwner || '';
+    var presetItems = parsed.items.map(_pdfiResolveItem);
+    showCreateSOModal({
+      dealerId: dealerMatch ? dealerMatch.id : '',
+      dealerName: parsed.dealerName,
+      customerPO: parsed.poNo,
+      customerPODate: parsed.invoiceDateIso,
+      presetItems: presetItems
+    });
+    _pdfiFillBackdatedFields(parsed, presetItems);
+    toast('📄 ดึงข้อมูลจาก PDF แล้ว — ตรวจสอบก่อนกด "สร้าง SO"');
   });
-  _pdfiFillBackdatedFields(parsed, presetItems);
-  toast('📄 ดึงข้อมูลจาก PDF แล้ว — ตรวจสอบก่อนกด "สร้าง SO"');
 }
 
 // เปิดสวิตช์ "บันทึกย้อนหลัง" ของฟอร์มสร้าง SO ให้เอง แล้วกรอก DO/Invoice/วันที่/Serial ต่อรายการให้ทันที
