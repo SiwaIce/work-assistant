@@ -1114,7 +1114,9 @@ function _csRenderByProduct(d, st) {
 // จัดกลุ่มสินค้าเดียวกัน (sku/model) ข้ามทุก Dealer แล้วแตกย่อยเป็น Dealer ใต้สินค้าแต่ละตัว (ไม่ใช่คอลัมน์ Dealer
 // เฉยๆ) เพราะสินค้า 1 ตัวมักมีหลาย PO/SO ต่อ 1 Dealer อยู่แล้ว — ใช้ csSearch/csDeliveryFlt/csCatFilter ตัวเดียว
 // กับแท็บ "ตามสินค้า" ของ Dealer รายตัว ให้พฤติกรรม filter คุ้นเคยเหมือนเดิม ไม่มีตัวกรองแยกชุดใหม่
-function _csAllDealersProductHtml() {
+// รวบรวมรายการสินค้าข้ามทุก Dealer (ตาม filter ที่เลือกอยู่ตอนนี้ — เดือน/ส่งแล้ว-ยังไม่ส่ง/ค้นหา ผ่าน _csFilteredProductItems)
+// ใช้ร่วมกันทั้งตอน render ตารางและตอน export ให้ตัวเลขตรงกับหน้าจอเป๊ะ ๆ — ไม่กรองหมวดสินค้า (ทำแยกทีหลังด้วย _csPassesCatFilter)
+function _csAllDealersProductGroups() {
   var groupsMap = {}, groupOrder = [];
   ST.getAll('dealers').forEach(function(d) {
     if (!_csSOsForDealer(d.id).length) return;
@@ -1125,17 +1127,23 @@ function _csAllDealersProductHtml() {
       groupsMap[key].dealerItems.push({ dealer: d, it: it });
     });
   });
-  var groups = groupOrder.map(function(k) { return groupsMap[k]; });
+  return groupOrder.map(function(k) { return groupsMap[k]; });
+}
+
+function _csAllDealersGroupTotals(g) {
+  var qty = 0, shipped = 0;
+  g.dealerItems.forEach(function(di) { qty += di.it.totalQty; shipped += di.it.totalShipped; });
+  return { qty: qty, shipped: shipped };
+}
+
+function _csAllDealersProductHtml() {
+  var groups = _csAllDealersProductGroups();
 
   var h = _csCategoryTabsHtml(groups);
   var filtered = groups.filter(function(g) { return _csPassesCatFilter(g.category); });
   if (!filtered.length) return h + '<div style="color:var(--text2);font-size:13px;padding:10px 2px">ไม่พบรายการที่ตรงกับ filter</div>';
 
-  function _groupTotals(g) {
-    var qty = 0, shipped = 0;
-    g.dealerItems.forEach(function(di) { qty += di.it.totalQty; shipped += di.it.totalShipped; });
-    return { qty: qty, shipped: shipped };
-  }
+  var _groupTotals = _csAllDealersGroupTotals;
 
   var kpiQty = 0, kpiRemain = 0, dealersWithRemain = {}, productsWithRemain = 0;
   filtered.forEach(function(g) {
@@ -1154,7 +1162,12 @@ function _csAllDealersProductHtml() {
     _csTile('สินค้าที่ยังค้าง', productsWithRemain + ' รายการ') +
     _csTile('Dealer ที่มีของค้าง', String(Object.keys(dealersWithRemain).length)) +
     '</div>';
-  h += '<div style="font-size:11px;font-weight:600;color:var(--text2);text-transform:uppercase;margin-bottom:8px">รายการสินค้ารวมทุก PO/SO ของทุก Dealer (' + filtered.length + ' รายการ)</div>';
+  h += '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">' +
+    '<div style="font-size:11px;font-weight:600;color:var(--text2);text-transform:uppercase">รายการสินค้ารวมทุก PO/SO ของทุก Dealer (' + filtered.length + ' รายการ)</div>' +
+    '<div style="display:flex;gap:6px">' +
+    '<button class="btn bo bsm" onclick="_csCopyProductSummaryText()" title="คัดลอกเป็นข้อความ EAN/SKU · สินค้า · จำนวน · หมายเหตุ (ใคร/กี่ตัว) วางลงคอมเม้นต์ได้เลย">📋 คัดลอกเป็นข้อความ</button>' +
+    '<button class="btn bo bsm" onclick="_csExportProductSummaryXlsx()" title="Export Excel สรุป SKU/จำนวน/หมายเหตุ ตาม filter ที่เลือกอยู่ตอนนี้">📤 Export Excel</button>' +
+    '</div></div>';
   h += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px">';
   h += '<thead><tr><th style="text-align:left;padding:0 8px 6px;font-size:10.5px;color:var(--text2)">Dealer</th><th style="padding:0 8px 6px;font-size:10.5px;color:var(--text2);text-align:center">รวมทุก PO</th><th style="padding:0 8px 6px;font-size:10.5px;color:var(--text2);text-align:center">ส่งแล้ว</th><th style="text-align:left;padding:0 8px 6px;font-size:10.5px;color:var(--text2)">คงค้าง</th><th style="text-align:left;padding:0 8px 6px;font-size:10.5px;color:var(--text2)">อยู่ใน PO ไหนบ้าง</th><th style="text-align:left;padding:0 8px 6px;font-size:10.5px;color:var(--text2)">อยู่ใน SO ไหนบ้าง</th></tr></thead><tbody>';
 
@@ -1191,4 +1204,49 @@ function _csAllDealersProductHtml() {
   });
   h += '</tbody></table></div>';
   return h;
+}
+
+// สรุปแถวสำหรับ export/copy ของแผง "ตามสินค้า (รวมทุก Dealer)" — ใช้ filter เดียวกับที่กำลังแสดงบนจอ (เดือน/สถานะส่ง/หมวด/ค้นหา)
+// เรียงตามคงค้างมากสุดก่อนเหมือนตารางบนจอ และเรียง Dealer ในแต่ละแถวตามจำนวนมากไปน้อยตามที่ผู้ใช้ขอ
+// EAN/SKU: ใช้ EAN จากแคตตาล็อกสินค้าถ้ามี (getProductBySku) ไม่งั้น fallback เป็น SKU ของ SO item เอง
+function _csProductSummaryExportRows() {
+  var groups = _csAllDealersProductGroups().filter(function(g) { return _csPassesCatFilter(g.category); });
+  groups.sort(function(a, b) { var ta = _csAllDealersGroupTotals(a), tb = _csAllDealersGroupTotals(b); return (tb.qty - tb.shipped) - (ta.qty - ta.shipped); });
+  return groups.map(function(g) {
+    var catProd = g.sku && typeof getProductBySku === 'function' ? getProductBySku(g.sku) : null;
+    var eanOrSku = (catProd && catProd.ean) || g.sku || '';
+    var byDealer = {};
+    g.dealerItems.forEach(function(di) { byDealer[di.dealer.name] = (byDealer[di.dealer.name] || 0) + di.it.totalQty; });
+    var dealerLines = Object.keys(byDealer).map(function(name) { return { name: name, qty: byDealer[name] }; });
+    dealerLines.sort(function(a, b) { return b.qty - a.qty; });
+    var qty = dealerLines.reduce(function(s, x) { return s + x.qty; }, 0);
+    var remark = dealerLines.map(function(x) { return x.name + ' = ' + x.qty; }).join(' , ');
+    return { ean: eanOrSku, model: g.model || '-', qty: qty, remark: remark };
+  });
+}
+
+// "📋 คัดลอกเป็นข้อความ" — วางลงคอมเม้นต์ได้ตรงรูปแบบ: EAN/SKU<TAB>สินค้า<TAB>จำนวน<TAB>หมายเหตุ
+function _csCopyProductSummaryText() {
+  var rows = _csProductSummaryExportRows();
+  if (!rows.length) { toast('ไม่มีรายการให้คัดลอก'); return; }
+  var lines = ['EAN / SKU\tProduct\tQty\tRemark'].concat(rows.map(function(r) { return r.ean + '\t' + r.model + '\t' + r.qty + '\t' + r.remark; }));
+  copyText(lines.join('\n'), '📋 คัดลอกสรุปสินค้าแล้ว (' + rows.length + ' รายการ)');
+}
+
+// "📤 Export Excel" — ไฟล์เดียวชีตเดียว คอลัมน์ตรงกับ format ตัวอย่างที่ผู้ใช้ขอ (EAN/SKU, Product, Qty, Remark)
+function _csExportProductSummaryXlsx() {
+  ensureXLSX().then(function() {
+    var rows = _csProductSummaryExportRows();
+    if (!rows.length) { toast('ไม่มีรายการให้ export'); return; }
+    var header = ['EAN / SKU', 'Product', 'Qty', 'Remark'];
+    var aoa = [header].concat(rows.map(function(r) { return [r.ean, r.model, r.qty, r.remark]; }));
+    var ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [{ wch: 20 }, { wch: 34 }, { wch: 8 }, { wch: 40 }];
+    var wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'สรุปสินค้าตาม SKU');
+    XLSX.writeFile(wb, 'po-tracker-สรุปสินค้าตาม-sku-' + _td() + '.xlsx');
+    toast('📤 Export สรุปสินค้าตาม SKU แล้ว (' + rows.length + ' รายการ)');
+  }).catch(function(e) {
+    if (typeof toast === 'function') toast('⚠️ โหลดไลบรารีไม่สำเร็จ: ' + (e && e.message || e), true);
+  });
 }
