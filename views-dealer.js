@@ -6001,20 +6001,38 @@ function showEditSisRevenueModal(dealerId, year) {
     yearOpts += '<option value="' + y + '"' + (y === year ? ' selected' : '') + '>' + y + (y > curYear ? ' (ปีถัดไป)' : '') + '</option>';
   }
 
+  var mode = getSisActualSourceMode();
+  var manualMonths = rev.manualMonths || {};
+
   var monthCells = THAI_MONTHS_SHORT.map(function(mName, i) {
-    var val = Number(rev.monthly[i + 1]) || 0;
+    var mNum = i + 1;
+    var val = Number(rev.monthly[mNum]) || 0;
     var isH1 = half.h1.indexOf(i) !== -1;
-    var estimated = !rev.hasMonthly && val > 0;
+    var isOverride = mode === 'invoice' && !!manualMonths[mNum];
+    var isAuto = mode === 'invoice' && !isOverride;
+    var estimated = mode === 'manual' && !rev.hasMonthly && val > 0;
     var qtrDivider = (i === 3 || i === 6 || i === 9) ? '<div style="grid-column:1/-1;font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:.03em;margin:2px 0;display:flex;align-items:center;gap:6px">Q' + (Math.floor(i / 3) + 1) + '<div style="flex:1;height:1px;background:var(--border)"></div></div>' : '';
+    var badge = estimated ? '<span style="font-size:8px;color:var(--text3);position:absolute;top:-6px;right:6px;background:var(--card);padding:0 3px">ประมาณ</span>'
+      : isAuto ? '<span style="font-size:8px;color:#8b5cf6;position:absolute;top:-6px;right:6px;background:var(--card);padding:0 3px">🧾 Invoice</span>'
+      : isOverride ? '<span style="font-size:8px;color:#f59e0b;position:absolute;top:-6px;right:6px;background:var(--card);padding:0 3px">✏️ กรอกเอง</span>' : '';
     return qtrDivider +
       '<div style="border:1.5px solid ' + (isH1 ? 'var(--accent)' : 'var(--border)') + ';border-radius:9px;padding:6px 7px;position:relative">' +
-      (estimated ? '<span style="font-size:8px;color:var(--text3);position:absolute;top:-6px;right:6px;background:var(--card);padding:0 3px">ประมาณ</span>' : '') +
+      badge +
       '<div style="font-size:10px;font-weight:700;color:var(--text2);margin-bottom:4px">' + (isH1 ? '🔵' : '🟠') + ' ' + mName + '</div>' +
-      '<input type="text" inputmode="decimal" id="sisM' + (i + 1) + '" class="fm-input js-money' + (estimated ? ' sis-estimated' : '') + '" style="padding:5px 6px;font-size:12px" oninput="this.classList.remove(\'sis-estimated\');_sisRecalc()" value="' + nmI(val) + '" placeholder="0.00">' +
+      '<input type="text" inputmode="decimal" id="sisM' + mNum + '" class="fm-input js-money' + (estimated ? ' sis-estimated' : '') + '" style="padding:5px 6px;font-size:12px" oninput="this.classList.remove(\'sis-estimated\');_sisRecalc()" value="' + nmI(val) + '" placeholder="0.00"' + (isAuto ? ' readonly disabled' : '') + '>' +
+      (mode === 'invoice' ? '<label style="display:flex;align-items:center;gap:4px;font-size:9px;color:var(--text3);margin-top:4px;cursor:pointer"><input type="checkbox" id="sisManualChk' + mNum + '" ' + (isOverride ? 'checked' : '') + ' onchange="_sisToggleManualMonth(' + mNum + ')" style="margin:0"> กรอกเอง (ไม่ได้บันทึกใน PO)</label>' : '') +
       '</div>';
   }).join('');
 
   var html = '<div style="max-width:460px">' +
+    '<div class="fg" style="margin-bottom:10px">' +
+    '<label>📥 แหล่งข้อมูลยอดขาย SIS จริง</label>' +
+    '<div style="display:inline-flex;border:1px solid var(--border);border-radius:10px;padding:2px;gap:2px;background:var(--bg2);width:100%">' +
+    '<button type="button" onclick="_sisSetMode(\'' + dealerId + '\',' + year + ',\'manual\')" style="flex:1;border:none;background:' + (mode === 'manual' ? 'var(--accent)' : 'transparent') + ';color:' + (mode === 'manual' ? '#04121f' : 'var(--text2)') + ';padding:7px 10px;border-radius:8px;font-size:11.5px;font-weight:700;cursor:pointer">✏️ กรอกเอง (Manual)</button>' +
+    '<button type="button" onclick="_sisSetMode(\'' + dealerId + '\',' + year + ',\'invoice\')" style="flex:1;border:none;background:' + (mode === 'invoice' ? 'var(--accent)' : 'transparent') + ';color:' + (mode === 'invoice' ? '#04121f' : 'var(--text2)') + ';padding:7px 10px;border-radius:8px;font-size:11.5px;font-weight:700;cursor:pointer">🧾 จาก Invoice (อัตโนมัติ)</button>' +
+    '</div>' +
+    '<div class="hint">💡 ตั้งค่านี้มีผลกับทุกบริษัท (ใช้ร่วมกันทั้งระบบ) — โหมด "จาก Invoice" ดึงยอดตามเดือนที่ออก invoice จริงให้อัตโนมัติ (เหมือนหน้า "ยอดขายตาม Invoice") แต่ยังติ๊ก "กรอกเอง" รายเดือนได้สำหรับเดือนที่ไม่ได้บันทึกใน PO</div>' +
+    '</div>' +
     '<div class="fg"><label>📅 ปี</label>' +
     '<select id="sisYearSelect" class="fm-input" onchange="showEditSisRevenueModal(\'' + dealerId + '\', this.value)">' + yearOpts + '</select>' +
     '<div class="hint">💡 เลือกปีอื่นเพื่อกรอก/ดูยอดขาย SIS ของปีนั้นแยกกัน ไม่ทับปีปัจจุบัน — กรอกปีถัดไปล่วงหน้าได้เลย จะยังไม่โชว์ในหน้า Dealer จนกว่าจะถึงปีนั้น</div>' +
@@ -6026,7 +6044,7 @@ function showEditSisRevenueModal(dealerId, year) {
     '</div>' +
     '<div class="fg"><label>💰 ยอดขาย SIS — แยกรายเดือน (บาท)</label>' +
     '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:7px">' + monthCells + '</div>' +
-    '<div class="hint">🔵/🟠 กรอบสีบอกว่าเดือนนั้นอยู่ H1 หรือ H2 ตามช่วงที่ตั้งไว้จริง — ช่องที่ขึ้น "ประมาณ" คือค่าคำนวณเฉลี่ยจาก Quarter เดิม พิมพ์ทับด้วยตัวเลขจริงได้เลย</div>' +
+    '<div class="hint">' + (mode === 'invoice' ? '🧾 ช่องที่ขึ้น "Invoice" คำนวณสดจาก invoice ที่ออกแล้วให้อัตโนมัติ (แก้ไม่ได้ตรงนี้) — ติ๊ก "กรอกเอง" เพื่อกรอกตัวเลขเองสำหรับเดือนที่ไม่ได้บันทึกใน PO' : '🔵/🟠 กรอบสีบอกว่าเดือนนั้นอยู่ H1 หรือ H2 ตามช่วงที่ตั้งไว้จริง — ช่องที่ขึ้น "ประมาณ" คือค่าคำนวณเฉลี่ยจาก Quarter เดิม พิมพ์ทับด้วยตัวเลขจริงได้เลย') + '</div>' +
     '</div>' +
     '<div class="fg"><label style="margin-bottom:6px">📊 รวมตาม Quarter ปฏิทิน <small style="color:var(--text2);font-weight:400">(คงที่ ม.ค.-มี.ค. ฯลฯ)</small></label>' +
     '<div id="sisQtrSummary" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px"></div></div>' +
@@ -6044,13 +6062,35 @@ function showEditSisRevenueModal(dealerId, year) {
   _sisRecalc();
 }
 
+// สลับโหมดแหล่งข้อมูล (global, มีผลทุกบริษัท) แล้วเปิดโมดัลเดิมใหม่ให้เห็นผลทันที
+function _sisSetMode(dealerId, year, mode) {
+  setSisActualSourceMode(mode);
+  showEditSisRevenueModal(dealerId, year);
+}
+
+// ติ๊ก/ยกเลิก "กรอกเอง" ของเดือนนั้น (เฉพาะตอนโหมด = invoice) — ติ๊กแล้วช่องพิมพ์ได้ทันที ไม่ต้องกดบันทึกก่อน
+function _sisToggleManualMonth(mNum) {
+  var chk = document.getElementById('sisManualChk' + mNum);
+  var inp = document.getElementById('sisM' + mNum);
+  if (!chk || !inp) return;
+  inp.disabled = !chk.checked;
+  inp.readOnly = !chk.checked;
+  if (chk.checked) { inp.focus(); inp.select(); }
+}
+
 function saveSisRevenue(dealerId, year) {
   year = String(year || new Date().getFullYear());
   var cfg = getConfig();
+  var mode = getSisActualSourceMode();
   var monthly = {};
+  var manualMonths = {};
   for (var i = 1; i <= 12; i++) {
     var el = document.getElementById('sisM' + i);
     monthly[i] = el ? parseNum(el.value) : 0;
+    if (mode === 'invoice') {
+      var chk = document.getElementById('sisManualChk' + i);
+      if (chk && chk.checked) manualMonths[i] = true;
+    }
   }
   var sum = sisSummarizeMonthly(monthly, cfg);
   var note = document.getElementById('sisRevenueNote') ? document.getElementById('sisRevenueNote').value.trim() : '';
@@ -6060,11 +6100,12 @@ function saveSisRevenue(dealerId, year) {
 
   var oldRev = getSisRevenueForYear(dealer, year);
   var byYear = dealer.sisRevenueByYear || {};
-  byYear[year] = { h1: sum.h1, h2: sum.h2, q1: sum.q1, q2: sum.q2, q3: sum.q3, q4: sum.q4, monthly: monthly, note: note || '', updatedAt: new Date().toISOString() };
+  byYear[year] = { h1: sum.h1, h2: sum.h2, q1: sum.q1, q2: sum.q2, q3: sum.q3, q4: sum.q4, monthly: monthly, manualMonths: manualMonths, note: note || '', updatedAt: new Date().toISOString() };
 
   var updateData = { sisRevenueByYear: byYear };
-  // ปีปัจจุบัน: อัปเดตฟิลด์เดิมด้วยเพื่อ backward-compat กับโค้ด/รายงานที่ยังอ่าน sisRevenue ตรง ๆ
-  if (year === String(new Date().getFullYear())) {
+  // ปีปัจจุบัน: อัปเดตฟิลด์เดิมด้วยเพื่อ backward-compat กับโค้ด/รายงานที่ยังอ่าน sisRevenue ตรง ๆ (เฉพาะโหมด manual
+  // ล้วน — โหมด invoice คำนวณสดเสมอ ไม่เอาค่าตอนบันทึกมาทับฟิลด์เดิมเพราะจะค้างไม่อัปเดตตามข้อมูลใหม่)
+  if (year === String(new Date().getFullYear()) && mode === 'manual') {
     updateData.sisRevenue = sum.h1;
     updateData.sisRevenueH2 = sum.h2;
     updateData.sisRevenueUpdatedAt = new Date().toISOString();
