@@ -375,6 +375,7 @@ var SYNC_KEY_MAP = {
   'emailTmpl': 'emailTmpl',
   'dailylog': 'dailylog',
   'favorites': 'favorites',
+  'hiddenMenus': 'hiddenMenus',
   'appearance': 'appearance',
   'actions': 'actions',
   'backup': 'backup',
@@ -1122,6 +1123,7 @@ function _pushAllLocalToFirebase() {
     if (key === 'v7_appearance') return;
     if (key === 'v7_viewMode') return;
     if (key === 'v7_favorites') return;
+    if (key === 'v7_hiddenMenus') return;
 
     var shortKey = key.replace('v7_', '');
     var data = localStorage.getItem(key);
