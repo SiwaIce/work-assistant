@@ -384,10 +384,12 @@ function kpiPlanShowDrilldown(dealerId, kind) {
     }
   } else if (kind === 'sis') {
     title = '💰 SIS จริง (Sell-out)';
+    var srcMode = getSisActualSourceMode();
+    h += '<div style="font-size:10.5px;color:var(--text2);margin-bottom:8px">แหล่งข้อมูล: ' + (srcMode === 'invoice' ? '🧾 คำนวณอัตโนมัติจาก invoice ที่ออกแล้ว' : '✏️ กรอกเอง (Manual)') + '</div>';
     var maxV2 = Math.max.apply(null, p.monthly.map(function(m) { return m.sisActual; }).concat([1]));
     h += '<div style="display:flex;flex-direction:column;gap:7px">' + p.monthly.map(function(m) { return kpiPlanMonthBarHtml(m.label, m.sisActual, maxV2, '#8b5cf6'); }).join('') + '</div>';
     h += kpiPlanDrillTotal('รวม SIS จริง (' + p.half + ')', kpiPlanSisActual(p));
-    h += '<div style="text-align:center;margin-top:12px"><a style="font-size:11px;color:var(--accent);font-weight:700;cursor:pointer" onclick="closeMForce();go(\'exports\')">ไปหน้านำเข้า/แก้ไขยอดขาย SIS →</a></div>';
+    h += '<div style="text-align:center;margin-top:12px"><a style="font-size:11px;color:var(--accent);font-weight:700;cursor:pointer" onclick="closeMForce();showEditSisRevenueModal(\'' + p.dealer.id + '\')">⚙️ ตั้งค่าแหล่งข้อมูล / แก้ไขยอดขาย SIS →</a></div>';
   } else if (kind === 'dji') {
     title = '🏆 DJI จริง (Sell-in)';
     if (!p.wonPipelinesList.length) { h += kpiPlanEmptyNote('ยังไม่มีโครงการ Won ในครึ่งปีนี้'); }

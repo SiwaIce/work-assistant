@@ -1855,19 +1855,61 @@ function pipeSelectedSubtotalHtml(fltObj, statusSummary) {
 // (หน้าลูกค้าดูเอง — ไม่โหลด views-dealer.js) ต้องใช้ตัวเดียวกับหน้า Dealer แก้ยอดขาย SIS ในแอปหลัก
 // ================================================================
 
+// แหล่งข้อมูลยอดขาย SIS จริง — ตั้งได้ที่หน้า "แก้ไขยอดขาย SIS": 'manual' (ค่าเริ่มต้น กรอกมือล้วนแบบเดิม)
+// หรือ 'invoice' (ดึงอัตโนมัติจากยอด invoice ที่ออกแล้วตามเดือนที่ออก invoice — ที่มาเดียวกับหน้า "ยอดขายตาม Invoice")
+function getSisActualSourceMode() { return (getConfig().sisActualSource === 'invoice') ? 'invoice' : 'manual'; }
+function setSisActualSourceMode(mode) {
+  var cfg = getConfig();
+  cfg.sisActualSource = (mode === 'invoice') ? 'invoice' : 'manual';
+  saveConfig(cfg);
+}
+
+// รวมยอด invoice ที่ออกแล้วของ Dealer นี้เป็นรายเดือน (คีย์ 1-12) ของปีที่ระบุ — ใช้ตอนแหล่งข้อมูล SIS = 'invoice'
+// นับตามวันที่ออก invoice จริง (เหมือนหน้า "ยอดขายตาม Invoice" ของ views-salesinvoicereport.js) ไม่ผ่าน VAT
+function sisInvoiceActualByDealerMonth(dealerId, year) {
+  var monthly = {};
+  for (var mi = 1; mi <= 12; mi++) monthly[mi] = 0;
+  if (!dealerId || typeof soAllShipmentRounds !== 'function') return monthly;
+  soAllShipmentRounds().forEach(function(r) {
+    if (r.dealerId !== dealerId || !r.invoiceNumber || !r.invoiceDate) return;
+    if (r.invoiceDate.slice(0, 4) !== String(year)) return;
+    var m = parseInt(r.invoiceDate.slice(5, 7), 10);
+    if (!m) return;
+    var amt = (typeof _soShipRoundItemsWithPrice === 'function' ? _soShipRoundItemsWithPrice(r) : []).reduce(function(s, it) { return s + (Number(it.total) || 0); }, 0);
+    monthly[m] = (monthly[m] || 0) + amt;
+  });
+  return monthly;
+}
+
 // อ่านยอดขาย SIS (H1/H2 + Q1-Q4 + รายเดือน) ของปีที่ระบุ — ปีที่ไม่เคยตั้งจะได้ 0 เสมอ (ไม่ทับข้อมูลปีก่อน)
 // ปีปัจจุบันที่ยังไม่มี sisRevenueByYear จะ fallback ไปอ่านฟิลด์เดิม (สมัยก่อนมีปีเดียว ไม่มี Quarter) ให้อัตโนมัติ
+//
+// เมื่อแหล่งข้อมูล = 'invoice' ยอดรายเดือนจะคำนวณสดจาก invoice เสมอ (อัปเดตตามข้อมูลล่าสุดอัตโนมัติ ไม่ค้างค่าเก่า)
+// ยกเว้นเดือนที่ถูกตั้ง manualMonths ไว้ (กรณีไม่ได้บันทึกใน PO) จะใช้ตัวเลขที่กรอกเองแทน
 function getSisRevenueForYear(dealer, year) {
   year = String(year);
-  if (dealer && dealer.sisRevenueByYear && dealer.sisRevenueByYear[year]) {
-    var r = dealer.sisRevenueByYear[year];
-    return { h1: r.h1 || 0, h2: r.h2 || 0, q1: r.q1 || 0, q2: r.q2 || 0, q3: r.q3 || 0, q4: r.q4 || 0,
-      monthly: r.monthly || _sisEstimateMonthlyFromQuarters(r), hasMonthly: !!r.monthly, note: r.note, updatedAt: r.updatedAt };
+  var stored = (dealer && dealer.sisRevenueByYear && dealer.sisRevenueByYear[year]) || null;
+  var manualMonths = (stored && stored.manualMonths) || {};
+
+  if (getSisActualSourceMode() === 'invoice' && dealer && dealer.id) {
+    var invMonthly = sisInvoiceActualByDealerMonth(dealer.id, year);
+    var monthly = {};
+    for (var m = 1; m <= 12; m++) {
+      monthly[m] = manualMonths[m] ? (Number(stored && stored.monthly && stored.monthly[m]) || 0) : (invMonthly[m] || 0);
+    }
+    var sum = sisSummarizeMonthly(monthly, getConfig());
+    return { h1: sum.h1, h2: sum.h2, q1: sum.q1, q2: sum.q2, q3: sum.q3, q4: sum.q4,
+      monthly: monthly, hasMonthly: true, manualMonths: manualMonths, source: 'invoice', note: stored && stored.note, updatedAt: stored && stored.updatedAt };
+  }
+
+  if (stored) {
+    return { h1: stored.h1 || 0, h2: stored.h2 || 0, q1: stored.q1 || 0, q2: stored.q2 || 0, q3: stored.q3 || 0, q4: stored.q4 || 0,
+      monthly: stored.monthly || _sisEstimateMonthlyFromQuarters(stored), hasMonthly: !!stored.monthly, manualMonths: manualMonths, source: 'manual', note: stored.note, updatedAt: stored.updatedAt };
   }
   if (dealer && year === String(new Date().getFullYear())) {
-    return { h1: dealer.sisRevenue || 0, h2: dealer.sisRevenueH2 || 0, q1: 0, q2: 0, q3: 0, q4: 0, monthly: {}, hasMonthly: false };
+    return { h1: dealer.sisRevenue || 0, h2: dealer.sisRevenueH2 || 0, q1: 0, q2: 0, q3: 0, q4: 0, monthly: {}, hasMonthly: false, manualMonths: {}, source: 'manual' };
   }
-  return { h1: 0, h2: 0, q1: 0, q2: 0, q3: 0, q4: 0, monthly: {}, hasMonthly: false };
+  return { h1: 0, h2: 0, q1: 0, q2: 0, q3: 0, q4: 0, monthly: {}, hasMonthly: false, manualMonths: {}, source: 'manual' };
 }
 
 // ยังไม่เคยกรอกรายเดือน — ประมาณให้จาก Quarter เดิม (หารเฉลี่ย 3 เดือน) กันหน้าจอว่างเปล่าตอน migrate จากของเก่า
