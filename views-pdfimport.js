@@ -127,7 +127,12 @@ function _pdfiParseInvoice(lines) {
   var mInvNo    = findLine(/เลขที่\/No\.\s+(\S+)/);
   var mInvDate  = findLine(/วันที่\/Date\s+(\d{2}\/\d{2}\/\d{4})/);
   var mDue      = findLine(/Due date\s+(\d{2}\/\d{2}\/\d{4})/);
-  var mSoDo     = findLine(/SO No\.\/DO No\.\s+(\S+)\/(\S+)/);
+  // (\S*) ไม่ใช่ (\S+) ทั้งสองฝั่ง — เจอใบจริงที่มีแค่ SO หรือแค่ DO ฝั่งเดียว (อีกฝั่งว่าง) เช่น "12020123/"
+  // ถ้าบังคับ \S+ ทั้งคู่ พอฝั่งใดฝั่งว่างทั้งแพทเทิร์นจะไม่ match เลยสักฝั่ง (เคยเจอกับ PO No. ว่างแบบเดียวกันมาก่อน)
+  var mSoDo     = findLine(/SO No\.\/DO No\.\s+(\S*)\/(\S*)/);
+  // เผื่อไฟล์ไหนไม่มีบรรทัดรวม "SO No./DO No." แต่แยกเป็นคนละบรรทัด ("SO No. XXXX" / "DO No. YYYY" เดี่ยวๆ)
+  var mSoOnly   = findLine(/\bSO No\.\s+(\S+)/);
+  var mDoOnly   = findLine(/\bDO No\.\s+(\S+)/);
   // PO No. อาจว่างเปล่า (ไม่อ้างอิง PO ของลูกค้า) แล้วตามด้วย "Credit Rep." ติดกันทันทีบนบรรทัดเดียวกัน — ใช้
   // (.*?) ไม่ใช่ (.+?) ไม่งั้นจับคำว่า "Credit" (คำแรกของป้ายถัดไป) มาเป็นเลข PO ผิดๆ เวลา PO ว่าง
   // "Credit Rep." คือชื่อเซลที่ดูแลการขายใบนี้ (ผู้แทนขาย) — ดึงมาด้วยเพื่อจับคู่เซลในระบบอัตโนมัติ
@@ -187,8 +192,8 @@ function _pdfiParseInvoice(lines) {
     invoiceDateIso: mInvDate ? toIsoDate(mInvDate[1]) : '',
     dueDate: mDue ? mDue[1] : '',
     dueDateIso: mDue ? toIsoDate(mDue[1]) : '',
-    soNoRaw: pickByPrefix(soDoNums, '12', 0),
-    doNoRaw: pickByPrefix(soDoNums, '13', 1),
+    soNoRaw: pickByPrefix(soDoNums, '12', 0) || (mSoOnly ? mSoOnly[1] : ''),
+    doNoRaw: pickByPrefix(soDoNums, '13', 1) || (mDoOnly ? mDoOnly[1] : ''),
     poNo: mPo ? mPo[1].trim() : '',
     customerCode: mCustCode ? mCustCode[1] : '',
     dealerName: mDealer ? mDealer[1].trim() : '',
@@ -628,15 +633,18 @@ function _pdfiCreateNewSOFromParsed(dealerMatch, parsed, postStatus) {
   var cfg = (typeof getConfig === 'function') ? getConfig() : {};
   var now = new Date().toISOString();
   var soNumber = parsed.soNoRaw || (typeof _soNextNum === 'function' ? _soNextNum('SO') : ('SO' + Date.now()));
+  // เงื่อนไขชำระเงินจากไฟล์ (ช่อง "Payment Term") ถ้าไม่มีค่อย fallback ไปใช้ของ Dealer ที่ตั้งไว้ — parsed
+  // ดึงมาอยู่แล้วแต่เดิมปล่อยว่างตรงนี้เฉยๆ ไม่ได้เอามาใช้เลย
+  var paymentTerm = parsed.paymentTerm || dealerMatch.creditTerm || '';
   var quotationId = '';
   if (typeof _soAutoCreateQuotation === 'function') {
-    var newQ = _soAutoCreateQuotation({ dealerId: dealerMatch.id, dealerName: dealerMatch.name, pipelineId: '', poNo: parsed.poNo || '', projectName: '', paymentTerm: '' }, items);
+    var newQ = _soAutoCreateQuotation({ dealerId: dealerMatch.id, dealerName: dealerMatch.name, pipelineId: '', poNo: parsed.poNo || '', projectName: '', paymentTerm: paymentTerm }, items);
     if (newQ) quotationId = newQ.id;
   }
   var obj = {
     soNumber: soNumber, type: 'runrate', dealerId: dealerMatch.id, dealerName: dealerMatch.name,
     customerPO: parsed.poNo || '', customerPODate: parsed.invoiceDateIso || '', pipelineId: '', quotationId: quotationId, projectId: '',
-    deliveryAddress: '', paymentTerm: '', pendingSoNumber: false, runrateId: '', runrateProjectId: '',
+    deliveryAddress: '', paymentTerm: paymentTerm, pendingSoNumber: false, runrateId: '', runrateProjectId: '',
     prNumber: '', poNumber: '', invoiceNumber: '', invoiceDate: '', doNumber: '', expectedDelivery: '',
     status: 'po_received', items: items, saleName: cfg.saleName || '',
     // คิวหลายไฟล์รันอัตโนมัติไม่มีคนนั่งตรวจ — ใช้ resolve แบบเงียบเท่านั้น (ไม่เจอ alias ก็ fallback ไปเซล
@@ -887,6 +895,9 @@ function _pdfiOpenCreateSOWithPreset(parsed, dealerMatch) {
       dealerName: parsed.dealerName,
       customerPO: parsed.poNo,
       customerPODate: parsed.invoiceDateIso,
+      // เดิมไม่ได้ส่งมาเลยทั้งที่ parse เงื่อนไขชำระเงิน (Payment Term) จากไฟล์ไว้แล้ว — ฟอร์มจะ fallback ไป
+      // ใช้ของ Dealer เองถ้าตรงนี้ว่าง (ดู showCreateSOModal) จึงส่งแค่ตามที่ parse ได้พอ ไม่ต้อง fallback ซ้ำ
+      paymentTerm: parsed.paymentTerm || '',
       presetItems: presetItems
     });
     _pdfiFillBackdatedFields(parsed, presetItems);
