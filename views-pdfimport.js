@@ -316,11 +316,97 @@ function _pdfiFindDuplicateImport(parsed) {
   return null;
 }
 
-function _pdfiDuplicateWarningHtml(dup) {
+// parsed (ถ้ามี): เทียบรายการสินค้าในไฟล์ PDF นี้กับรายการของรอบที่ซ้ำกันจริงๆ ว่าตรงกันทุกอย่าง (น่าจะเป็นไฟล์
+// เดิมที่เคยนำเข้าไปแล้ว) หรือจำนวน/รายการต่างกัน (อาจเป็นใบแก้ไข invoice เลขเดิม) ช่วยตัดสินใจไม่ต้องเปิด SO
+// ไปไล่ดูเองว่าจะข้ามไฟล์นี้ดีหรือยังมีส่วนที่ต้องบันทึกเพิ่ม
+function _pdfiDuplicateWarningHtml(dup, parsed) {
   if (!dup) return '';
-  return '<div style="border:1px solid #b45309;background:rgba(180,83,9,.12);border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:12px;color:#b45309">' +
+  var html = '<div style="border:1px solid #b45309;background:rgba(180,83,9,.12);border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:12px;color:#b45309">' +
     '⚠️ เลขที่ Invoice/DO นี้มีบันทึกไว้แล้วที่ SO ' + sanitize(dup.soNumber) + (dup.date ? ' (รอบวันที่ ' + sanitize(dup.date) + ')' : '') +
-    ' — ไฟล์นี้อาจเคยนำเข้าไปแล้ว ตรวจสอบก่อนนำเข้าซ้ำ</div>';
+    ' — ไฟล์นี้อาจเคยนำเข้าไปแล้ว ตรวจสอบก่อนนำเข้าซ้ำ';
+  if (parsed) {
+    var cmp = _pdfiCompareItemsToRound(dup, parsed);
+    html += '<div style="margin-top:4px">' + (cmp.same ? '✅ รายการ/จำนวนในไฟล์นี้ตรงกับรอบที่บันทึกไว้แล้วทุกอย่าง (น่าจะเป็นไฟล์เดิม กดข้ามได้)' :
+      '⚠️ รายการ/จำนวนในไฟล์นี้ไม่ตรงกับรอบที่บันทึกไว้ทั้งหมด (อาจเป็นใบแก้ไข invoice เลขเดิม) — ตรวจรายการด้านล่างก่อนตัดสินใจ') + '</div>';
+  }
+  html += '</div>';
+  return html;
+}
+
+// เทียบจำนวนต่อ SKU ของรอบที่บันทึกไว้แล้ว (round, จาก soAllShipmentRounds/_pdfiFindDuplicateImport) กับ
+// รายการในไฟล์ PDF ที่กำลังจะนำเข้า (resolve SKU ด้วยตรรกะเดียวกับตอนบันทึกจริง — ดู _pdfiResolveItem)
+function _pdfiCompareItemsToRound(round, parsed) {
+  var roundQty = {};
+  (round.items || []).forEach(function(it) { if (it.sku) roundQty[it.sku] = (roundQty[it.sku] || 0) + (Number(it.qty) || 0); });
+  var pdfQty = {};
+  (parsed.items || []).forEach(function(raw) {
+    var resolved = _pdfiResolveItem(raw);
+    if (resolved.sku) pdfQty[resolved.sku] = (pdfQty[resolved.sku] || 0) + (Number(raw.qty) || 0);
+  });
+  var allSkus = Object.keys(Object.assign({}, roundQty, pdfQty));
+  var same = allSkus.length > 0 && allSkus.every(function(sku) { return (roundQty[sku] || 0) === (pdfQty[sku] || 0); });
+  return { same: same, roundQty: roundQty, pdfQty: pdfQty };
+}
+
+// สรุปสถานะส่งมอบปัจจุบันของ SO ที่จับคู่ได้ (สั่ง/ส่งแล้ว/คงเหลือต่อรายการ) + ประวัติทุกรอบที่เคยบันทึกแล้ว
+// (วันที่/DO/Invoice/รายการ) เทียบกับรายการในไฟล์ PDF ที่กำลังจะนำเข้า — ให้เห็นภาพรวมว่า SO นี้นำเข้า/บันทึก
+// ส่งมอบอะไรไปแล้วบ้างโดยไม่ต้องเปิด SO ไปไล่ดูเอง ช่วยตัดสินใจว่าควรกดข้ามไฟล์นี้ หรือบันทึกส่วนที่ยังไม่ได้
+// บันทึก — ใช้ร่วมกันทั้งหน้าตรวจสอบก่อนนำเข้า (ต่อ SO ที่จับคู่ได้แต่ละใบ) และหน้าบันทึกส่งมอบรอบนี้ (ต่อ SO เดียว)
+function _pdfiSoHistoryHtml(so, parsed, dup) {
+  if (!so) return '';
+  var shipments = (typeof _soMigrateLegacyShipment === 'function') ? _soMigrateLegacyShipment(so) : (so.shipments || []);
+  var delivered = {};
+  shipments.forEach(function(sh) {
+    (sh.items || []).forEach(function(it) { if (it.sku) delivered[it.sku] = (delivered[it.sku] || 0) + (Number(it.qty) || 0); });
+  });
+  var pdfQtyBySku = {};
+  (parsed.items || []).forEach(function(raw) {
+    var resolved = _pdfiResolveItem(raw);
+    if (resolved.sku) pdfQtyBySku[resolved.sku] = (pdfQtyBySku[resolved.sku] || 0) + (Number(raw.qty) || 0);
+  });
+
+  var html = '<div style="font-size:12px;color:var(--text2);margin-bottom:6px">📦 สถานะส่งมอบปัจจุบันของ SO ' + sanitize(so.soNumber) + ' — บันทึกไปแล้ว ' + shipments.length + ' รอบ</div>';
+
+  var itemRows = (so.items || []).filter(function(it) { return it.sku; });
+  if (itemRows.length) {
+    html += '<table style="width:100%;border-collapse:collapse;margin-bottom:8px"><thead><tr style="color:var(--text2)">' +
+      '<th style="text-align:left;padding:2px 6px;font-size:10.5px">สินค้า</th>' +
+      '<th style="text-align:right;padding:2px 6px;font-size:10.5px">สั่ง</th>' +
+      '<th style="text-align:right;padding:2px 6px;font-size:10.5px">ส่งแล้ว</th>' +
+      '<th style="text-align:right;padding:2px 6px;font-size:10.5px">คงเหลือ</th>' +
+      '<th style="text-align:right;padding:2px 6px;font-size:10.5px">ในไฟล์นี้</th>' +
+      '</tr></thead><tbody>';
+    itemRows.forEach(function(it) {
+      var ord = Number(it.qty) || 0;
+      var del = delivered[it.sku] || 0;
+      var rem = Math.max(0, ord - del);
+      var pdfQty = pdfQtyBySku[it.sku] || 0;
+      var overshoot = pdfQty > rem;
+      html += '<tr' + (overshoot ? ' style="color:#b45309"' : '') + '>' +
+        '<td style="padding:2px 6px;font-size:11px">' + sanitize(it.model || it.sku) + '</td>' +
+        '<td style="padding:2px 6px;font-size:11px;text-align:right">' + ord + '</td>' +
+        '<td style="padding:2px 6px;font-size:11px;text-align:right">' + del + '</td>' +
+        '<td style="padding:2px 6px;font-size:11px;text-align:right">' + rem + '</td>' +
+        '<td style="padding:2px 6px;font-size:11px;text-align:right">' + (pdfQty ? pdfQty + (overshoot ? ' ⚠️' : '') : '-') + '</td>' +
+        '</tr>';
+    });
+    html += '</tbody></table>';
+  }
+
+  if (shipments.length) {
+    html += '<div style="font-size:11px;color:var(--text2);margin-bottom:4px">ประวัติรอบที่บันทึกแล้ว:</div>';
+    shipments.forEach(function(sh) {
+      var isDup = dup && dup.id === sh.id;
+      var itemsSummary = (sh.items || []).map(function(it) { return sanitize(it.model || it.sku || '') + ' ×' + (it.qty || 0); }).join(', ') || '-';
+      html += '<div style="font-size:11px;padding:4px 6px;border-radius:6px;margin-bottom:3px;' + (isDup ? 'background:rgba(180,83,9,.15);border:1px solid #b45309' : 'background:var(--bg2)') + '">' +
+        (isDup ? '⚠️ ตรงกับไฟล์นี้ (เลข Invoice/DO เดียวกัน) — ' : '') +
+        (sh.date ? fD(sh.date) : '-') + ' · DO ' + sanitize(sh.doNumber || '-') + ' / Invoice ' + sanitize(sh.invoiceNumber || '-') + '<br>' + itemsSummary +
+        '</div>';
+    });
+  } else {
+    html += '<div style="font-size:11px;color:var(--text2)">ยังไม่เคยบันทึกรอบส่งมอบใดเลยสำหรับ SO นี้</div>';
+  }
+  return html;
 }
 
 // หา product ในแคตตาล็อกด้วยรหัสสินค้า(SKU)ก่อน แล้วค่อยชื่อ — เหมือนตอนพิมพ์เลือกสินค้าในฟอร์มสร้าง SO ปกติ
@@ -490,8 +576,12 @@ function _pdfiQueueRowDetailHtml(q) {
   } else {
     html += '<div style="margin-top:4px;color:var(--text2)">ไม่เจอ PO เดิมที่ตรง — จะเป็นการสร้าง SO ใหม่</div>';
   }
-  html += _pdfiDuplicateWarningHtml(q.duplicate);
+  html += _pdfiDuplicateWarningHtml(q.duplicate, parsed);
   html += _pdfiItemsPreviewHtml(parsed);
+  (q.candidates || []).forEach(function(c) {
+    html += '<details style="margin-top:6px"><summary style="cursor:pointer;font-size:11px;color:var(--text2)">📦 ดูสถานะส่งมอบ/ประวัตินำเข้าของ SO ' + sanitize(c.so.soNumber) + '</summary>' +
+      '<div style="margin-top:6px">' + _pdfiSoHistoryHtml(c.so, parsed, q.duplicate) + '</div></details>';
+  });
   html += '</div>';
   return html;
 }
@@ -783,7 +873,8 @@ function _pdfiShowMatchConfirm(parsed, dealerMatch, candidates) {
   _pdfiPendingDealerMatch = dealerMatch;
   _pdfiConfirmManualPick = null;
 
-  var html = _pdfiDuplicateWarningHtml(_pdfiFindDuplicateImport(parsed));
+  var dup = _pdfiFindDuplicateImport(parsed);
+  var html = _pdfiDuplicateWarningHtml(dup, parsed);
   html += '<div class="hint" style="margin-bottom:10px">ตรวจสอบการจับคู่ก่อนดำเนินการต่อ — แก้ Dealer ได้ตอนเปิดฟอร์มสร้าง SO หรือเลือก SO เองได้เลยถ้าจับคู่อัตโนมัติผิด/เดาไม่ได้</div>';
   html += '<div style="border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:10px">';
   html += '<div style="font-size:12px;color:var(--text2);margin-bottom:4px">Dealer ที่จับคู่ได้ (จาก Tax ID / ชื่อบริษัทในไฟล์)</div>';
@@ -808,8 +899,10 @@ function _pdfiShowMatchConfirm(parsed, dealerMatch, candidates) {
     '<span><b>สร้าง SO ใหม่</b><div class="hint" style="font-size:11px">ยังไม่มี PO นี้ในระบบ หรือจงใจแยกเป็นรอบ/SO ใหม่</div></span></label>';
   candidates.forEach(function(c) {
     var warn = c.reason === 'fuzzy' ? ' <span style="color:#b45309">⚠️ PO ใกล้เคียง ไม่ตรงเป๊ะ (' + sanitize(c.so.customerPO || '') + ') ตรวจสอบก่อนเลือก</span>' : '';
-    html += '<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:6px;cursor:pointer"><input type="radio" name="pdfiMatchPick" value="' + sanitize(c.so.id) + '"' + (isUnambiguousExact && c.reason === 'exact' ? ' checked' : '') + ' style="margin-top:3px">' +
+    html += '<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:2px;cursor:pointer"><input type="radio" name="pdfiMatchPick" value="' + sanitize(c.so.id) + '"' + (isUnambiguousExact && c.reason === 'exact' ? ' checked' : '') + ' style="margin-top:3px">' +
       '<span><b>เพิ่มรอบส่งมอบให้ SO ' + sanitize(c.so.soNumber) + '</b>' + warn + '<div class="hint" style="font-size:11px">DO ' + sanitize(c.so.doNumber || '-') + ' / Invoice ' + sanitize(c.so.invoiceNumber || '-') + ' (' + (c.so.items || []).length + ' รายการ)</div></span></label>';
+    html += '<details style="margin:0 0 10px 26px"><summary style="cursor:pointer;font-size:11px;color:var(--text2)">📦 ดูสถานะส่งมอบ/ประวัตินำเข้าของ SO นี้</summary>' +
+      '<div style="margin-top:6px">' + _pdfiSoHistoryHtml(c.so, parsed, dup) + '</div></details>';
   });
   html += '</div>';
 
@@ -934,8 +1027,11 @@ function _pdfiShowSoRoundReview(soId, parsed) {
   _pdfiRoundParsed = parsed;
 
   var soItems = s.items || [];
-  var html = _pdfiDuplicateWarningHtml(_pdfiFindDuplicateImport(parsed));
+  var dup = _pdfiFindDuplicateImport(parsed);
+  var html = _pdfiDuplicateWarningHtml(dup, parsed);
   html += '<div class="hint" style="margin-bottom:10px">ตรวจสอบก่อนบันทึกส่งมอบรอบนี้ให้ SO ' + sanitize(s.soNumber) + '</div>';
+  html += '<details style="margin-bottom:10px" open><summary style="cursor:pointer;font-size:12px;color:var(--text2)">📦 สถานะส่งมอบ/ประวัตินำเข้าที่ผ่านมาของ SO นี้</summary>' +
+    '<div style="margin-top:6px">' + _pdfiSoHistoryHtml(s, parsed, dup) + '</div></details>';
   html += '<div style="display:flex;gap:8px">' +
     '<div style="flex:1"><label class="lbl">เลขที่ DO</label><input id="pdfiR_do" class="inp" value="' + sanitize(parsed.doNoRaw || '') + '"></div>' +
     '<div style="flex:1"><label class="lbl">เลขที่ Invoice</label><input id="pdfiR_inv" class="inp" value="' + sanitize(parsed.invoiceNo || '') + '"></div></div>';
