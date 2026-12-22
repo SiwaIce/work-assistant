@@ -781,14 +781,23 @@ function loadChunkedFromFirebase(collName, lsKey) {
     var rows = [];
     for (var i = 0; i < total; i++) rows = rows.concat(byIdx[i] || []);
     if (!rows.length && !meta) return false;
-    // ผ่าน ST._set ไม่ใช่ localStorage ตรงๆ — คอลเลกชันก้อนใหญ่ถูกย้ายไปอยู่ IndexedDB แล้ว (ดู idb.js)
-    // และ ST รู้เองว่าก้อนไหนอยู่ที่ไหน
-    if (!ST._set(lsKey, rows)) {
-      console.warn('เก็บ ' + lsKey + ' ลงเครื่องไม่สำเร็จ');
-      if (typeof toast === 'function') toast('⚠️ พื้นที่เก็บข้อมูลในเบราว์เซอร์ไม่พอสำหรับ ' + collName + ' — ไปที่ ⚙️ ตั้งค่า ▸ ขั้นสูง ดูว่าอะไรกินที่อยู่', true);
-      return false;
-    }
-    return true;
+    // รอให้รู้ก่อนว่า ST เปิด IndexedDB สำเร็จหรือยัง (ST.initBig() เรียกตอนโหลดสคริปต์ อาจยัง resolve
+    // ไม่ทัน) — ฟังก์ชันนี้ถูกยิงทันทีตอน auth state เปลี่ยน (ดู onAuthStateChanged) ซึ่งแข่งกับ initBig()
+    // อยู่แล้ว ถ้า Firestore ตอบกลับมาก่อน initBig() resolve, ST._set จะเห็น bigOK ยังเป็น false แล้วตกไป
+    // เขียน localStorage ทั้งก้อนแทน (คอลเลกชันนี้ใหญ่พอชนโควต้า localStorage ~5-10MB ได้ทันทีทั้งที่
+    // IndexedDB จริงๆ ใช้ได้ปกติ) — เจอจากเคสผู้ใช้จริงที่พึ่งเคลียร์ site data แล้ว IndexedDB เปิดช้ากว่า
+    // ปกติ (เครื่อง cold start) จน sync ชนะ race ไป (2026-12-22)
+    var bigReady = ST._BIG[lsKey] ? (ST._bigP || Promise.resolve()) : Promise.resolve();
+    return bigReady.then(function() {
+      // ผ่าน ST._set ไม่ใช่ localStorage ตรงๆ — คอลเลกชันก้อนใหญ่ถูกย้ายไปอยู่ IndexedDB แล้ว (ดู idb.js)
+      // และ ST รู้เองว่าก้อนไหนอยู่ที่ไหน
+      if (!ST._set(lsKey, rows)) {
+        console.warn('เก็บ ' + lsKey + ' ลงเครื่องไม่สำเร็จ');
+        if (typeof toast === 'function') toast('⚠️ พื้นที่เก็บข้อมูลในเบราว์เซอร์ไม่พอสำหรับ ' + collName + ' — ไปที่ ⚙️ ตั้งค่า ▸ ขั้นสูง ดูว่าอะไรกินที่อยู่', true);
+        return false;
+      }
+      return true;
+    });
   }).catch(function(e) {
     console.warn('โหลด ' + collName + ' จาก cloud ไม่สำเร็จ', e);
     return false;
