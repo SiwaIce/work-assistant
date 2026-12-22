@@ -128,6 +128,27 @@ function _pdfiLinesFromTextContent(tc) {
   }).filter(function(l) { return l; });
 }
 
+// รวมแถวที่เป็นรหัสสินค้า(code)เดียวกันแต่แยกคนละแถวในใบกำกับภาษี (เช่น สินค้าตัวเดียวกันแต่แยกพิมพ์คนละ
+// บรรทัดเพราะคนละล็อต/serial คนละชุด) ให้เหลือแถวเดียวต่อรหัสก่อนส่งต่อให้ส่วนอื่นใช้งาน — ไม่รวมก่อนจะทำให้
+// ทุกจุดที่ใช้ parsed.items ต่อ (จับคู่/เติมรายการใน SO, เทียบกับรอบที่บันทึกไว้แล้วตอนเช็คไฟล์ซ้ำ, สร้างรอบ
+// ส่งมอบแบบ bulk) เห็นเป็นคนละรายการที่จำนวนไม่ครบ ทำให้เทียบกับรอบเดิมไม่ตรง ("ไม่ตรงกันทั้งหมด") ทั้งที่จริง
+// เป็นไฟล์เดิม/จำนวนรวมเท่ากันทุกประการ แล้วดูเหมือนต้องเพิ่มรอบส่งมอบใหม่ให้ทั้งที่ไม่ควร — รวม qty/amount
+// และต่อ serials เข้าด้วยกัน คงลำดับ/ราคาต่อหน่วยของแถวแรกที่เจอไว้
+function _pdfiMergeDuplicateSkuRows(items) {
+  var order = [], byCode = {};
+  items.forEach(function(it) {
+    var key = it.code;
+    if (!byCode[key]) { byCode[key] = Object.assign({}, it, { serials: (it.serials || []).slice() }); order.push(key); }
+    else {
+      var merged = byCode[key];
+      merged.qty = (Number(merged.qty) || 0) + (Number(it.qty) || 0);
+      merged.amount = (Number(merged.amount) || 0) + (Number(it.amount) || 0);
+      merged.serials = merged.serials.concat(it.serials || []);
+    }
+  });
+  return order.map(function(key) { return byCode[key]; });
+}
+
 // ---------------------------------------------------------------- parse รูปแบบใบกำกับภาษี SiS Distribution
 
 function _pdfiParseInvoice(lines) {
@@ -200,6 +221,8 @@ function _pdfiParseInvoice(lines) {
     for (var i = 0; i < nums.length; i++) { if (nums[i] && nums[i].indexOf(prefix) === 0) return nums[i]; }
     return nums[fallbackIdx] || '';
   }
+
+  items = _pdfiMergeDuplicateSkuRows(items);
 
   return {
     invoiceNo: mInvNo ? mInvNo[1] : '',
@@ -962,6 +985,7 @@ function _pdfiShowMatchConfirm(parsed, dealerMatch, candidates) {
     '<div id="pdfiManualResults" style="margin-top:6px"></div></div>';
 
   html += '<div style="display:flex;gap:8px;margin-top:14px">';
+  if (_pdfiQueueActiveIdx !== null) html += '<button class="btn bo" onclick="_pdfiBackToQueueFromReview()">← กลับไปหน้าคิว</button>';
   html += '<button class="btn bp" style="flex:1" onclick="_pdfiConfirmMatchChoice()">ดำเนินการต่อ</button>';
   if (_pdfiQueueActiveIdx !== null) html += '<button class="btn bo" onclick="_pdfiSkipActiveQueueItem()">ข้ามไฟล์นี้</button>';
   html += '</div>';
@@ -978,6 +1002,20 @@ function _pdfiSkipActiveQueueItem() {
   _pdfiQueueActiveIdx = null;
   closeMForce();
   _pdfiQueueSkip(idx);
+}
+
+// กลับไปหน้าคิว (เรียกจากหน้าตรวจสอบ/หน้าบันทึกรอบส่งมอบ เมื่อเปิดมาจากคิวหลายไฟล์เท่านั้น) — ต่างจาก
+// _pdfiSkipActiveQueueItem ตรงที่ "ไม่ข้าม" ไฟล์นี้ แค่คืนสถานะเป็น pending เหมือนยังไม่ได้กดตรวจสอบเลย
+// (ไม่เสียความคืบหน้าของไฟล์อื่นในคิว) ให้กลับมากดตรวจสอบใหม่ทีหลังได้ตามปกติ
+function _pdfiBackToQueueFromReview() {
+  if (_pdfiQueueActiveIdx === null) return;
+  var idx = _pdfiQueueActiveIdx;
+  _pdfiPendingParsed = null; _pdfiPendingDealerMatch = null; _pdfiConfirmManualPick = null;
+  _pdfiRoundSoId = null; _pdfiRoundParsed = null;
+  _pdfiQueueActiveIdx = null;
+  if (_pdfiQueue[idx] && _pdfiQueue[idx].status === 'reviewing') _pdfiQueue[idx].status = 'pending';
+  closeMForce();
+  _pdfiShowQueueList();
 }
 
 function _pdfiManualSearchSO(q) {
@@ -1122,6 +1160,7 @@ function _pdfiShowSoRoundReview(soId, parsed) {
     '<option value="closed">ปิด SO ทันที (ไม่ต้องไปกดอัปเดตสถานะ/ปิด PO ทีหลัง)</option>' +
     '</select></div>';
   html += '<div style="display:flex;gap:8px;margin-top:14px">';
+  if (_pdfiQueueActiveIdx !== null) html += '<button class="btn bo" onclick="_pdfiBackToQueueFromReview()">← กลับไปหน้าคิว</button>';
   html += '<button class="btn bp" style="flex:1" onclick="_pdfiCommitSoRound()">✓ บันทึกส่งมอบรอบนี้</button>';
   if (_pdfiQueueActiveIdx !== null) html += '<button class="btn bo" onclick="_pdfiSkipActiveQueueItem()">ข้ามไฟล์นี้</button>';
   html += '</div>';
