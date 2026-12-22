@@ -394,9 +394,14 @@ function stockSOItemReadyInfo(sku, qty, so) {
       var queue = stockComputeQueue(sku);
       var entry = null;
       for (var i = 0; i < queue.length; i++) { if (queue[i].reservation.id === reservation.id) { entry = queue[i]; break; } }
-      from0001 = entry ? entry.from0001 : 0;
-      fromQI = entry ? entry.fromQI : 0;
-      shortfall = entry ? entry.shortfall : remainingQty;
+      // entry.from0001/fromQI/shortfall คำนวณจาก reservation.qty ที่จองไว้ตอนแรก ซึ่งอาจค้างเลขเก่าไม่ลดตาม
+      // ของที่ส่งไปแล้วจริงในรอบก่อนๆ (ส่งตรงจาก 1001/บันทึกย้อนหลัง ไม่ได้ไปลดยอด reservation) — ต้อง clamp ไม่ให้
+      // เกิน remainingQty ที่หักยอดส่งไปแล้วถูกต้องแล้วเสมอ กันไม่ให้ modal เสนอจำนวนเกินของที่เหลือจริง
+      var rawFrom0001 = entry ? entry.from0001 : 0;
+      var rawFromQI = entry ? entry.fromQI : 0;
+      from0001 = Math.min(rawFrom0001, remainingQty);
+      fromQI = Math.min(rawFromQI, remainingQty - from0001);
+      shortfall = remainingQty - from0001 - fromQI;
     } else {
       var alloc = stockPreviewAllocation(sku, remainingQty);
       from0001 = alloc.from0001; fromQI = alloc.fromQI; shortfall = alloc.shortfall;
@@ -951,6 +956,20 @@ function stockDeliverSOItemQty(sku, productName, soId, qty) {
   return delivered;
 }
 
+// ลดยอดรายการจอง (stockReservations) ของ SO นี้ลงตามจำนวนที่เพิ่งส่งมอบจริง — ใช้เมื่อส่งมอบผ่านเส้นทางที่ไม่ได้
+// จองเข้า 1021 ก่อน (ส่งตรงจาก 1001 / บันทึกย้อนหลัง) ถ้าไม่ลดตรงนี้ reservation.qty จะค้างเลขเก่า ทำให้
+// stockSOItemReadyInfo คำนวณ from0001/shortfall ของรอบถัดไปผิด (เสนอจำนวนเกินของที่เหลือจริง) และแย่งคิว 0001/QI
+// จาก reservation อื่นที่ตามมาทีหลังแบบไม่เป็นธรรมด้วย (เทียบกับที่ stockFulfillReservationToSO ลดยอดไว้อยู่แล้ว)
+function _stockConsumeReservationQty(sku, so, qty) {
+  qty = Math.max(0, Math.round(Number(qty) || 0));
+  if (!sku || !so || !so.quotationId || qty <= 0) return;
+  var reservation = stockGetReservationFor(sku, so.quotationId);
+  if (!reservation) return;
+  var newQty = Math.max(0, (Number(reservation.qty) || 0) - qty);
+  if (newQty <= 0) ST.update('stockReservations', reservation.id, { status: 'confirmed', soId: so.id, soNumber: so.soNumber, qty: 0 });
+  else ST.update('stockReservations', reservation.id, { qty: newQty, soId: so.id, soNumber: so.soNumber });
+}
+
 // ส่งตรงจากคลัง 1001 (location '0001') ให้ SO โดยไม่ต้องกดจองเข้า 1021 แยกขั้นตอนก่อน — ย้าย+ส่งมอบในทีเดียว (ใช้ตอน "แบ่งส่ง" ที่มีของ
 // พร้อมอยู่ใน 1001 แต่ยังไม่เคยจอง) ดึงจาก lot ที่เก่าสุดก่อน (FIFO) คล้าย stockFulfillReservationToSO แต่มาร์คส่งมอบแล้วทันทีแทนที่จะพักเป็น "เตรียมส่งมอบ"
 // คืนค่าจำนวนที่ส่งได้จริง (อาจน้อยกว่า qty ที่ขอ ถ้าของใน 1001 ไม่พอแล้ว)
@@ -983,6 +1002,7 @@ function stockDeliverSOItemFrom0001(sku, productName, so, qty) {
     toLocationCode: '1021', toLocationName: stockLocationName('1021'),
     qty: delivered, note: 'แบ่งส่งตรงจาก 1001 — SO ' + (so.soNumber || ''), date: _nw(), type: 'transfer'
   });
+  _stockConsumeReservationQty(sku, so, delivered);
   return delivered;
 }
 
@@ -1003,6 +1023,7 @@ function stockDeliverSOItemBackdated(sku, productName, so, qty) {
     sku: sku, productName: productName, locationCode: '1021', locationName: stockLocationName('1021'),
     qty: qty, note: 'บันทึกส่งมอบย้อนหลัง (ของยังไม่เข้าสต็อก) — SO ' + (so.soNumber || ''), date: _nw(), type: 'adjust'
   });
+  _stockConsumeReservationQty(sku, so, qty);
   return qty;
 }
 
