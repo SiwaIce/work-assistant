@@ -282,29 +282,33 @@ function _pdfiConfirmSaleOwnerMap() {
 
 function _pdfiNormName(s) { return (s || '').replace(/\s+/g, '').toLowerCase(); }
 
-function _pdfiFindDealerMatch(parsed) {
+// ตัวเต็ม: นอกจาก Dealer ที่เดาได้แล้ว บอกด้วยว่าเดา "ชัวร์" แค่ไหน — ชัวร์ (certain:true) เฉพาะจับคู่ได้
+// ด้วยรหัสเฉพาะตัว (SIS Code/Tax ID) หรือชื่อตรงเป๊ะแบบไม่ซ้ำใครเท่านั้น ส่วนจับคู่แบบ "ใกล้เคียง" (fuzzy
+// ชื่อ) ถือว่าไม่ชัวร์เสมอแม้จะเจอแค่เจ้าเดียว เพราะชื่อใกล้เคียงกันเดาผิด Dealer ได้ง่าย — ผู้เรียกต้องให้
+// ผู้ใช้ยืนยัน/เลือกเองก่อนเสมอเมื่อ certain:false ห้ามเดาเงียบๆ ทั้งหน้าตรวจสอบทีละไฟล์และคิวหลายไฟล์
+function _pdfiFindDealerMatchDetailed(parsed) {
   var dealers = ST.getAll('dealers');
   // Customer Code ในใบกำกับภาษี = SIS Code ของ Dealer ในระบบนี้ (เลขเฉพาะตัวต่อ Dealer ของผู้ขายรายนี้)
   // แม่นกว่า Tax ID/ชื่อเพราะไม่มีทางซ้ำข้าม Dealer เลย เช็คก่อนเป็นอันดับแรก
   if (parsed.customerCode) {
-    var bySis = dealers.filter(function(d) { return d.sisCode && d.sisCode.trim().toLowerCase() === parsed.customerCode.trim().toLowerCase(); })[0];
-    if (bySis) return bySis;
+    var bySis = dealers.filter(function(d) { return d.sisCode && d.sisCode.trim().toLowerCase() === parsed.customerCode.trim().toLowerCase(); });
+    if (bySis.length) return { dealer: bySis[0], certain: bySis.length === 1 };
   }
   if (parsed.taxId) {
-    var byTax = dealers.filter(function(d) { return d.taxId && d.taxId.replace(/\D/g, '') === parsed.taxId.replace(/\D/g, ''); })[0];
-    if (byTax) return byTax;
+    var byTax = dealers.filter(function(d) { return d.taxId && d.taxId.replace(/\D/g, '') === parsed.taxId.replace(/\D/g, ''); });
+    if (byTax.length) return { dealer: byTax[0], certain: byTax.length === 1 };
   }
   if (parsed.dealerName) {
     var norm = _pdfiNormName(parsed.dealerName);
-    var exact = dealers.filter(function(d) { return _pdfiNormName(d.name) === norm; })[0];
-    if (exact) return exact;
+    var exact = dealers.filter(function(d) { return _pdfiNormName(d.name) === norm; });
+    if (exact.length) return { dealer: exact[0], certain: exact.length === 1 };
     var partial = dealers.filter(function(d) {
       var dn = _pdfiNormName(d.name);
       return dn && norm && (dn.indexOf(norm) !== -1 || norm.indexOf(dn) !== -1);
-    })[0];
-    if (partial) return partial;
+    });
+    if (partial.length) return { dealer: partial[0], certain: false };
   }
-  return null;
+  return { dealer: null, certain: false };
 }
 
 // ตัดส่วนท้าย PO ที่มักใช้บอกรอบ/เวอร์ชันแทนที่จะเป็น PO คนละใบจริงๆ ออกก่อนเทียบ (เช่น "#2", "_REV1", "-R2")
@@ -470,7 +474,7 @@ var _pdfiQueueActiveIdx = null; // index ของไฟล์ที่กำล
 function _pdfiProcessFileQueue(files) {
   var statusEl = document.getElementById('pdfiStatus');
   var total = files.length;
-  _pdfiQueue = files.map(function(f) { return { name: f.name, status: 'pending', parsed: null, error: null, dealerMatch: null, candidates: [], duplicate: null, selected: false, expanded: false }; });
+  _pdfiQueue = files.map(function(f) { return { name: f.name, status: 'pending', parsed: null, error: null, dealerMatch: null, dealerCertain: false, saleOwnerInfo: null, candidates: [], duplicate: null, selected: false, expanded: false }; });
   var chain = Promise.resolve();
   files.forEach(function(file, idx) {
     chain = chain.then(function() {
@@ -486,7 +490,10 @@ function _pdfiProcessFileQueue(files) {
             return;
           }
           _pdfiQueue[idx].parsed = parsed;
-          _pdfiQueue[idx].dealerMatch = _pdfiFindDealerMatch(parsed);
+          var dm = _pdfiFindDealerMatchDetailed(parsed);
+          _pdfiQueue[idx].dealerMatch = dm.dealer;
+          _pdfiQueue[idx].dealerCertain = dm.certain;
+          _pdfiQueue[idx].saleOwnerInfo = _pdfiResolveSaleOwner(parsed, dm.dealer);
           _pdfiQueue[idx].candidates = _pdfiFindCandidateSOs(_pdfiQueue[idx].dealerMatch, parsed.poNo);
           _pdfiQueue[idx].duplicate = _pdfiFindDuplicateImport(parsed);
         })
@@ -513,22 +520,26 @@ function _pdfiQueueCounts() {
 }
 
 // ไฟล์ที่ "ปลอดภัยพอ" จะให้ระบบสร้าง/บันทึกให้อัตโนมัติจากหน้าคิวได้เลยโดยไม่ต้องเปิดฟอร์มตรวจทีละอัน —
-// จำกัดเฉพาะกรณีจับคู่ PO ได้ "เป๊ะ" กับ SO เดิมอันเดียวเท่านั้น (เพิ่มรอบส่งมอบให้ SO นั้น ใช้
+// จำกัดเฉพาะกรณีจับคู่ Dealer ได้ "ชัวร์" (dealerCertain — ดู _pdfiFindDealerMatchDetailed, ไม่ใช่แค่เจอ
+// Dealer ใกล้เคียงแบบเดา) และจับคู่ PO ได้ "เป๊ะ" กับ SO เดิมอันเดียวเท่านั้น (เพิ่มรอบส่งมอบให้ SO นั้น ใช้
 // soRecordShipmentRound ตรงๆ ไม่มี confirm()/การสร้าง Dealer ใหม่/ย้ายหน้าเหมือนตอนสร้าง SO ใหม่ จึงวนทำ
-// หลายไฟล์รวดเดียวได้อย่างปลอดภัย) — เคสอื่น (ไม่เจอ Dealer, ไม่เจอ PO ที่ตรง, หรือเจอ PO ใกล้เคียงหลายอัน)
-// ถือว่ากำกวม ต้องให้คนตรวจเอง ไม่ให้ระบบเดาแทน
+// หลายไฟล์รวดเดียวได้อย่างปลอดภัย) — เคสอื่น (ไม่เจอ Dealer, Dealer กำกวม/ไม่ชัดเจน, ไม่เจอ PO ที่ตรง,
+// หรือเจอ PO ใกล้เคียงหลายอัน) ถือว่ากำกวม ต้องให้คนตรวจเอง ไม่ให้ระบบเดาแทน
 function _pdfiQueueEligibleForBulk(q) {
-  return q && q.status === 'pending' && q.parsed && q.dealerMatch &&
+  return q && q.status === 'pending' && q.parsed && q.dealerMatch && q.dealerCertain &&
     q.candidates && q.candidates.length === 1 && q.candidates[0].reason === 'exact';
 }
 
-// ไฟล์ที่จับคู่ Dealer ได้ชัดเจนแต่ "ไม่เจอ PO เดิมเลยสักใบ" (ไม่ใช่แค่ไม่เจอ แบบเป๊ะ — ไม่เจอใกล้เคียงด้วย)
-// ถือว่าปลอดภัยพอให้ระบบสร้าง SO ใหม่ให้อัตโนมัติได้เช่นกัน เพราะ Dealer มีอยู่แล้วไม่ต้องถามสร้าง Dealer ใหม่
-// (ตัด confirm() ของฟอร์มปกติออกได้) — เคสที่ยังกำกวม (ไม่เจอ Dealer, หรือเจอ PO ใกล้เคียงแต่ไม่เป๊ะ) ยังต้อง
-// ให้คนตรวจเองผ่านหน้าตรวจสอบปกติเสมอ
+// ไฟล์ที่จับคู่ Dealer ได้ชัดเจน (dealerCertain) แต่ "ไม่เจอ PO เดิมเลยสักใบ" (ไม่ใช่แค่ไม่เจอ แบบเป๊ะ —
+// ไม่เจอใกล้เคียงด้วย) และชื่อเซลจากบิล (Credit Rep.) จับคู่ได้ชัดเจนหรือไม่มีให้จับคู่เลย (ไม่ต้องถามใคร —
+// ดู saleOwnerInfo.needsMap) ถือว่าปลอดภัยพอให้ระบบสร้าง SO ใหม่ให้อัตโนมัติได้เช่นกัน เพราะ Dealer มีอยู่
+// แล้วไม่ต้องถามสร้าง Dealer ใหม่ (ตัด confirm() ของฟอร์มปกติออกได้) — เคสที่ยังกำกวม (ไม่เจอ Dealer, Dealer
+// ไม่ชัดเจน, เจอ PO ใกล้เคียงแต่ไม่เป๊ะ, หรือชื่อเซลในบิลไม่รู้จัก) ยังต้องให้คนตรวจเองผ่านหน้าตรวจสอบปกติเสมอ
+// (หน้าตรวจสอบปกติจะถามให้เลือก Dealer/จับคู่ชื่อเซลเอง — ไม่เดาเงียบๆ แบบที่คิวเคยทำมาก่อน)
 function _pdfiQueueEligibleForNewSOBulk(q) {
-  return q && q.status === 'pending' && q.parsed && q.dealerMatch &&
-    q.candidates && q.candidates.length === 0;
+  return q && q.status === 'pending' && q.parsed && q.dealerMatch && q.dealerCertain &&
+    q.candidates && q.candidates.length === 0 &&
+    !(q.saleOwnerInfo && q.saleOwnerInfo.needsMap);
 }
 
 // 'round' = เพิ่มรอบส่งมอบให้ SO เดิมที่เจอ, 'new' = สร้าง SO ใหม่, null = กำกวม ต้องตรวจเอง
@@ -635,6 +646,9 @@ function _pdfiQueueRefreshPendingMatches() {
     if (q.status !== 'pending' || !q.parsed) return;
     q.candidates = _pdfiFindCandidateSOs(q.dealerMatch, q.parsed.poNo);
     q.duplicate = _pdfiFindDuplicateImport(q.parsed);
+    // ชื่อเซลที่เคยกำกวม (ไม่รู้จัก) อาจเพิ่งถูกจำ alias ไว้จากไฟล์อื่นในคิวเดียวกันที่เพิ่งตรวจสอบไป
+    // (ดู _pdfiConfirmSaleOwnerMap) — คำนวณใหม่ทุกครั้งที่เปิดหน้าคิวเพื่อให้ไฟล์ที่เหลือจับคู่เองได้ทันที
+    q.saleOwnerInfo = _pdfiResolveSaleOwner(q.parsed, q.dealerMatch);
   });
 }
 
@@ -694,7 +708,9 @@ function _pdfiShowQueueList() {
       html += '<div style="font-size:11px;color:var(--text2)">⏭️ ข้ามไฟล์นี้แล้ว</div>';
     } else {
       var tag = bulkAction === 'round' ? ' · ✅ จับคู่ PO เป๊ะ (เพิ่มรอบส่งมอบ)' : bulkAction === 'new' ? ' · ✅ ไม่มี PO ซ้ำ (จะสร้าง SO ใหม่)' : '';
-      html += '<div style="font-size:11px;color:var(--text2)">' + q.parsed.items.length + ' รายการ' + (q.dealerMatch ? ' · ' + sanitize(q.dealerMatch.name) : ' · ❓ ไม่พบ Dealer') + tag + '</div>';
+      var dealerLabel = q.dealerMatch ? sanitize(q.dealerMatch.name) + (q.dealerCertain ? '' : ' ⚠️ไม่ชัดเจน') : '❓ ไม่พบ Dealer';
+      var saleWarn = (q.saleOwnerInfo && q.saleOwnerInfo.needsMap) ? ' · ⚠️ไม่รู้จักชื่อเซล "' + sanitize(q.saleOwnerInfo.raw) + '"' : '';
+      html += '<div style="font-size:11px;color:var(--text2)">' + q.parsed.items.length + ' รายการ · ' + dealerLabel + saleWarn + tag + '</div>';
       if (q.duplicate) html += '<div style="font-size:11px;color:#b45309">⚠️ ซ้ำกับ SO ' + sanitize(q.duplicate.soNumber) + ' ที่เคยบันทึกไว้แล้ว</div>';
     }
     html += '</div></div>';
@@ -719,7 +735,7 @@ function _pdfiQueueReview(idx) {
   q.status = 'reviewing';
   _pdfiQueueActiveIdx = idx;
   closeMForce();
-  _pdfiShowMatchConfirm(q.parsed, q.dealerMatch, q.candidates);
+  _pdfiShowMatchConfirm(q.parsed, q.dealerMatch, q.candidates, q.dealerCertain);
 }
 
 // สร้าง roundItems เริ่มต้นจากรายการที่ parse ได้ตรงๆ (จับคู่ SKU เดา guess เดียวกับหน้าตรวจสอบรายไฟล์ —
@@ -782,8 +798,9 @@ function _pdfiCreateNewSOFromParsed(dealerMatch, parsed, postStatus) {
     deliveryAddress: '', paymentTerm: paymentTerm, pendingSoNumber: false, runrateId: '', runrateProjectId: '',
     prNumber: '', poNumber: '', invoiceNumber: '', invoiceDate: '', doNumber: '', expectedDelivery: '',
     status: 'po_received', items: items, saleName: cfg.saleName || '',
-    // คิวหลายไฟล์รันอัตโนมัติไม่มีคนนั่งตรวจ — ใช้ resolve แบบเงียบเท่านั้น (ไม่เจอ alias ก็ fallback ไปเซล
-    // ของ dealer เลย ไม่ถามผู้ใช้กลางคิว) แก้เซลผิดทีหลังได้ที่ฟอร์มแก้ไข SO
+    // ฟังก์ชันนี้ถูกเรียกจากคิวหลายไฟล์ที่รันอัตโนมัติไม่มีคนนั่งตรวจเท่านั้น — ผู้เรียก (_pdfiQueueBulkAction/
+    // _pdfiQueueBulkCommitOne) กรองไฟล์ที่ชื่อเซลในบิลยังไม่รู้จัก (needsMap) ออกไปให้คนตรวจเองก่อนแล้ว จึง
+    // เรียก resolve ตรงนี้ได้อย่างปลอดภัย (ไม่ใช่การเดาเงียบๆ อีกต่อไป)
     saleOwner: _pdfiResolveSaleOwner(parsed, dealerMatch).value,
     logs: [{ date: _td(), action: '📄 สร้าง SO / ได้รับ PO', note: 'นำเข้าจาก PDF ใบกำกับภาษี ' + (parsed.invoiceNo || '') + ' (สร้างจากหน้าคิวนำเข้าหลายไฟล์)', by: cfg.saleName || '' }],
     createdAt: now, updatedAt: now, sourceTaskId: ''
@@ -838,6 +855,9 @@ function _pdfiQueueBulkCommitOne(idx, postStatus, counts) {
       q.selected = false;
       counts.round++;
     } else if (liveCandidates.length === 0) {
+      // เผื่อไว้ (ไม่ควรเกิดจริง เพราะ _pdfiQueueBulkAction กรองออกไปแล้วตอนเลือกไฟล์) — ถ้าชื่อเซลในบิลยัง
+      // ไม่รู้จัก ห้ามเดาสร้าง SO ใหม่ไปเงียบๆ ปล่อยเป็นกำกวมให้คนตรวจเองแทน
+      if (q.saleOwnerInfo && q.saleOwnerInfo.needsMap) { q.selected = false; counts.ambiguous++; return; }
       var saved = _pdfiCreateNewSOFromParsed(q.dealerMatch, parsed, postStatus);
       if (!saved) { q.status = 'error'; q.error = 'สร้าง SO ไม่สำเร็จ (ไม่มีรายการสินค้าที่จับคู่ได้)'; q.selected = false; counts.fail++; return; }
       q.status = 'created';
@@ -931,20 +951,22 @@ function _pdfiDismissQueue() {
 // ---------------------------------------------------------------- เคส 1: ยังไม่มี SO (จากหน้า List)
 
 function _pdfiHandleNewFlow(parsed) {
-  var dealerMatch = _pdfiFindDealerMatch(parsed);
-  var candidates = _pdfiFindCandidateSOs(dealerMatch, parsed.poNo);
-  _pdfiShowMatchConfirm(parsed, dealerMatch, candidates);
+  var dm = _pdfiFindDealerMatchDetailed(parsed);
+  var candidates = _pdfiFindCandidateSOs(dm.dealer, parsed.poNo);
+  _pdfiShowMatchConfirm(parsed, dm.dealer, candidates, dm.certain);
 }
 
 var _pdfiPendingParsed = null;
 var _pdfiPendingDealerMatch = null;
+var _pdfiPendingDealerCertain = true;
 var _pdfiConfirmManualPick = null;
 
 // หน้าตรวจสอบก่อนนำเข้าเสมอ (ไม่ข้ามแม้จับคู่ Dealer/PO ได้ชัดเจน) — โชว์ SO ที่น่าจะตรง (เป๊ะ/ใกล้เคียง)
 // ให้เลือก พร้อมช่องค้นหา SO อื่นเองอิสระด้วยเลข SO/PO/ชื่อ Dealer/Project ID เผื่อระบบเดาผิดหรือเดาไม่ได้เลย
-function _pdfiShowMatchConfirm(parsed, dealerMatch, candidates) {
+function _pdfiShowMatchConfirm(parsed, dealerMatch, candidates, dealerCertain) {
   _pdfiPendingParsed = parsed;
   _pdfiPendingDealerMatch = dealerMatch;
+  _pdfiPendingDealerCertain = dealerCertain !== false;
   _pdfiConfirmManualPick = null;
 
   var dup = _pdfiFindDuplicateImport(parsed);
@@ -954,6 +976,15 @@ function _pdfiShowMatchConfirm(parsed, dealerMatch, candidates) {
   html += '<div style="font-size:12px;color:var(--text2);margin-bottom:4px">Dealer ที่จับคู่ได้ (จาก Tax ID / ชื่อบริษัทในไฟล์)</div>';
   html += '<div style="font-weight:600">' + (dealerMatch ? sanitize(dealerMatch.name) : '❓ ไม่พบ Dealer ที่ตรงกับ "' + sanitize(parsed.dealerName) + '" — จะถามให้สร้างใหม่ตอนบันทึก') + '</div>';
   html += '<div style="font-size:11px;color:var(--text2);margin-top:4px">PO จากไฟล์: ' + sanitize(parsed.poNo || '-') + '</div>';
+  // จับคู่ Dealer ได้แบบ "ใกล้เคียง" เท่านั้น (ไม่ใช่รหัสเฉพาะตัวหรือชื่อตรงเป๊ะ) — ชื่อใกล้เคียงกันเดาผิด
+  // Dealer ได้ง่าย ห้ามปล่อยให้ผ่านไปเงียบๆ บังคับให้ผู้ใช้ยืนยัน/เลือก Dealer ที่ถูกต้องเองก่อนเสมอ
+  if (dealerMatch && dealerCertain === false) {
+    var dealersAll = ST.getAll('dealers');
+    html += '<div style="margin-top:8px;border:1px solid #b45309;background:rgba(180,83,9,.12);border-radius:6px;padding:8px 10px;font-size:12px;color:#b45309">' +
+      '⚠️ จับคู่ Dealer แบบไม่ชัดเจน (ชื่อใกล้เคียง "' + sanitize(parsed.dealerName || '') + '" ไม่ตรงเป๊ะ) — กรุณายืนยัน Dealer ที่ถูกต้องก่อนดำเนินการต่อ</div>';
+    html += '<select class="inp" id="pdfiDealerPick" style="margin-top:6px"><option value="">-- เลือก Dealer ที่ถูกต้อง --</option>' +
+      dealersAll.map(function(d) { return '<option value="' + sanitize(d.id) + '">' + sanitize(d.name) + '</option>'; }).join('') + '</select>';
+  }
   html += '</div>';
 
   // PO เดียวอาจมีหลาย SO จริงๆ (เช่นแยกรอบ/แยกย่อยเป็นหลาย SO) — ถ้าเจอ PO ตรงเป๊ะมากกว่า 1 SO ถือว่ากำกวม
@@ -997,7 +1028,7 @@ function _pdfiShowMatchConfirm(parsed, dealerMatch, candidates) {
 function _pdfiSkipActiveQueueItem() {
   if (_pdfiQueueActiveIdx === null) return;
   var idx = _pdfiQueueActiveIdx;
-  _pdfiPendingParsed = null; _pdfiPendingDealerMatch = null; _pdfiConfirmManualPick = null;
+  _pdfiPendingParsed = null; _pdfiPendingDealerMatch = null; _pdfiPendingDealerCertain = true; _pdfiConfirmManualPick = null;
   _pdfiRoundSoId = null; _pdfiRoundParsed = null;
   _pdfiQueueActiveIdx = null;
   closeMForce();
@@ -1010,7 +1041,7 @@ function _pdfiSkipActiveQueueItem() {
 function _pdfiBackToQueueFromReview() {
   if (_pdfiQueueActiveIdx === null) return;
   var idx = _pdfiQueueActiveIdx;
-  _pdfiPendingParsed = null; _pdfiPendingDealerMatch = null; _pdfiConfirmManualPick = null;
+  _pdfiPendingParsed = null; _pdfiPendingDealerMatch = null; _pdfiPendingDealerCertain = true; _pdfiConfirmManualPick = null;
   _pdfiRoundSoId = null; _pdfiRoundParsed = null;
   _pdfiQueueActiveIdx = null;
   if (_pdfiQueue[idx] && _pdfiQueue[idx].status === 'reviewing') _pdfiQueue[idx].status = 'pending';
@@ -1046,9 +1077,17 @@ function _pdfiConfirmMatchChoice() {
   // ไม่มีตัวไหนถูกติ๊กไว้เลย (เช่นเจอ PO ตรงเป๊ะกับ SO เดิมหลายใบพร้อมกัน — ดู _pdfiShowMatchConfirm) ห้าม
   // เดาเลือก "สร้าง SO ใหม่" ให้เงียบๆ ต้องบังคับให้ผู้ใช้กดเลือกเองก่อนเท่านั้น
   if (!_pdfiConfirmManualPick && !checkedEl) { alert('กรุณาเลือกก่อนว่าจะดำเนินการอย่างไร (พบ SO ที่ตรงกับ PO นี้มากกว่า 1 ใบ ต้องเลือกเอง)'); return; }
+  // Dealer จับคู่ได้แบบไม่ชัดเจน (ใกล้เคียง) — บังคับให้เลือก Dealer ที่ถูกต้องจาก dropdown ก่อนเสมอ ห้ามปล่อย
+  // ให้ใช้ Dealer ที่เดาไว้ไปเงียบๆ
+  var dealerPickEl = document.getElementById('pdfiDealerPick');
+  if (dealerPickEl && !dealerPickEl.value) { alert('กรุณายืนยัน Dealer ที่ถูกต้องก่อน (ระบบจับคู่ชื่อ Dealer แบบไม่ชัดเจน)'); return; }
   var picked = _pdfiConfirmManualPick || checkedEl.value;
   var parsed = _pdfiPendingParsed, dealerMatch = _pdfiPendingDealerMatch;
-  _pdfiPendingParsed = null; _pdfiPendingDealerMatch = null; _pdfiConfirmManualPick = null;
+  if (dealerPickEl && dealerPickEl.value) {
+    var chosenDealer = ST.getOne('dealers', dealerPickEl.value);
+    if (chosenDealer) dealerMatch = chosenDealer;
+  }
+  _pdfiPendingParsed = null; _pdfiPendingDealerMatch = null; _pdfiPendingDealerCertain = true; _pdfiConfirmManualPick = null;
   closeMForce();
   if (picked === 'new') {
     _pdfiOpenCreateSOWithPreset(parsed, dealerMatch);
