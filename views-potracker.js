@@ -257,6 +257,22 @@ function _poTrackerTypeBadgeHtml(s) {
   return '<span style="display:inline-block;margin-top:3px;font-size:10px;font-weight:700;color:' + color + ';background:' + color + '1f;border-radius:6px;padding:2px 7px;white-space:nowrap">' + label + '</span>';
 }
 
+// ป้ายเลข Invoice + ปุ่ม copy — ใช้ร่วมกันทุกมุมมอง (PO/SO Cards, ตาราง, ตาม PO, ตาม SO) ดึงจากทุกรอบส่งมอบ (shipments[])
+// ไม่ใช่แค่ s.invoiceNumber ตัวเดียว เพราะ 1 SO อาจมีหลายรอบส่ง/หลายเลข Invoice (ดู [[so-header-multi-invoice-fix-2026-11-04]])
+function _poTrackerInvoiceNumbers(so) {
+  var rounds = (typeof _soMigrateLegacyShipment === 'function') ? _soMigrateLegacyShipment(so) : (so.invoiceNumber ? [{ invoiceNumber: so.invoiceNumber }] : []);
+  return rounds.filter(function(r) { return r.invoiceNumber; }).map(function(r) { return r.invoiceNumber; });
+}
+function _poTrackerInvoiceBadgeHtml(so) {
+  var nums = _poTrackerInvoiceNumbers(so);
+  if (!nums.length) return '';
+  var txt = nums.length > 1 ? ('×' + nums.length) : sanitize(nums[0]);
+  var title = nums.length > 1 ? ' title="' + sanitize(nums.join(', ')) + '"' : '';
+  var copyVal = nums.join(', ');
+  return '<span' + title + ' style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:8px;background:rgba(13,148,136,.12);color:#0d9488;white-space:nowrap">🧾 Invoice ' + txt +
+    '<button onclick="event.stopPropagation();copyToClip(' + jsArg(copyVal) + ')" title="คัดลอกเลข Invoice" style="all:unset;cursor:pointer;line-height:1;font-size:11px">📋</button></span>';
+}
+
 function _poTrackerBucketInfo(key) {
   for (var i = 0; i < POTRACKER_ITEM_BUCKETS.length; i++) if (POTRACKER_ITEM_BUCKETS[i].key === key) return POTRACKER_ITEM_BUCKETS[i];
   return POTRACKER_ITEM_BUCKETS[0];
@@ -689,6 +705,7 @@ function _poTrackerSOGroupHtml(so, items, selectedBuckets) {
     html += '<span style="font-size:10px;font-weight:600;color:' + b.color + '">' + b.icon + ' ' + counts[b.key] + '</span>';
   });
   html += '<span style="font-weight:700;font-size:11px;background:var(--card,var(--bg));border:1px solid var(--border);border-radius:6px;padding:3px 8px;white-space:nowrap">รวม ' + totalQty + ' ชิ้น</span>';
+  html += _poTrackerInvoiceBadgeHtml(so);
   html += _poTrackerWaitBadgeHtml(so);
   html += '</div></div>';
 
@@ -1189,6 +1206,7 @@ function rPOTracker(el) {
       var _poTrkDoTitle = _poTrkDoRounds.length > 1 ? ' title="' + sanitize(_poTrkDoRounds.map(function(r) { return r.doNumber; }).join(', ')) + '"' : '';
       html += '<span' + _poTrkDoTitle + ' style="padding:2px 8px;border-radius:8px;background:rgba(139,92,246,.12);color:#8b5cf6">🚚 DO ' + _poTrkDoTxt + '</span>';
     }
+    html += _poTrackerInvoiceBadgeHtml(s);
     if (s.pendingSoNumber) html += '<span style="padding:2px 8px;border-radius:8px;background:rgba(245,158,11,.12);color:#f59e0b">🕗 รอเลข SO</span>';
     html += '<span style="padding:2px 8px;border-radius:8px;background:var(--bg2);color:var(--text2)">฿' + nmI(r.total) + '</span>';
     html += '</div>';
@@ -1248,6 +1266,7 @@ function _poTrackerMainTableHtml(filtered) {
   html += _poTrackerSortableTh('วันที่สร้าง', 'newest', 'oldest');
   html += '<th style="text-align:left;color:var(--text2);font-weight:600;padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap">วันที่ PO ลูกค้า</th>';
   html += '<th style="text-align:left;color:var(--text2);font-weight:600;padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap">สถานะ</th>';
+  html += '<th style="text-align:left;color:var(--text2);font-weight:600;padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap">Invoice</th>';
   html += '<th style="text-align:left;color:var(--text2);font-weight:600;padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap">พร้อมส่ง</th>';
   html += '<th style="text-align:left;color:var(--text2);font-weight:600;padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap">เตือน</th>';
   html += _poTrackerSortableTh('มูลค่า', 'amount_desc', 'amount_asc');
@@ -1267,6 +1286,7 @@ function _poTrackerMainTableHtml(filtered) {
     html += '<td style="padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap">' + fD(s.createdAt) + '</td>';
     html += '<td style="padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap">' + fD(s.customerPODate) + '</td>';
     html += '<td style="padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap">' + (s.status === 'closed' ? _soClosedBadgeHtml(s) : (SO_STATUS[s.status] ? SO_STATUS[s.status].icon + ' ' + SO_STATUS[s.status].label : '-')) + '</td>';
+    html += '<td style="padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap" onclick="event.stopPropagation()">' + (_poTrackerInvoiceBadgeHtml(s) || '<span style="color:var(--text2)">-</span>') + '</td>';
     html += '<td style="padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap">' + (r.readiness.total ? r.readiness.readyCount + '/' + r.readiness.total : '-') + '</td>';
     html += '<td style="padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap;color:' + (warn.length ? '#ef4444' : 'var(--text2)') + ';font-weight:' + (warn.length ? '700' : '400') + '">' + (warn.length ? sanitize(warn.join(' · ')) : '-') + '</td>';
     html += '<td style="padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap">฿' + nmI(r.total) + '</td>';
@@ -3104,7 +3124,7 @@ function _poTrackerDealerPOViewHtml(dealerSOs, search, statusFlt) {
     html += '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' +
       '<a href="#" onclick="go(\'soDetail\',{soId:\'' + so.id + '\'});return false" style="font-weight:600;color:var(--accent)">📋 ' + sanitize(so.soNumber || '-') + '</a>' +
       (so.customerPO ? '<span style="font-size:11px;color:var(--text2)">· PO ' + sanitize(so.customerPO) + '</span>' : '') +
-      _poTrackerSoWholeStatusBadgeHtml(ws) + '</div>';
+      _poTrackerSoWholeStatusBadgeHtml(ws) + _poTrackerInvoiceBadgeHtml(so) + '</div>';
     html += _poTrackerDateLineHtml(so);
     html += '</div>';
     html += '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">';
