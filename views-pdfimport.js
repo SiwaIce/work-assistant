@@ -23,6 +23,21 @@ function showPdfImportModal() {
 // เลือกไฟล์เดียว: ใช้ flow เดิมทุกประการ (_pdfiOnFileChosen) ไม่เปลี่ยนพฤติกรรม
 // เลือกหลายไฟล์: อ่าน/parse ให้ครบทุกไฟล์ก่อน (แสดงความคืบหน้า) แล้วค่อยเปิดหน้าคิวให้ตรวจสอบ/นำเข้าทีละใบ
 // (ยังต้องตรวจสอบและกดยืนยันทีละใบเหมือนเดิมเสมอ — แค่ไม่ต้องกดแนบไฟล์ใหม่ทีละรอบ)
+// แถบความคืบหน้าแบบภาพ ใช้ซ้ำทั้งตอนอ่านไฟล์ (_pdfiProcessFileQueue), ตอนดูสรุปคิว (_pdfiShowQueueList)
+// และตอนกำลังสร้าง/บันทึกแบบ bulk (_pdfiQueueBulkCommit) — ให้เห็นชัดว่าทำไปกี่ไฟล์จากทั้งหมด เสร็จหรือยัง
+function _pdfiProgressBarHtml(done, total, opts) {
+  opts = opts || {};
+  var pct = total ? Math.round((done / total) * 100) : 0;
+  var barColor = opts.errors ? '#f59e0b' : '#16a34a';
+  var html = '<div style="margin:4px 0 8px">';
+  if (opts.label) html += '<div style="font-size:12px;margin-bottom:5px">' + opts.label + '</div>';
+  html += '<div style="background:var(--border,#334155);border-radius:6px;height:10px;overflow:hidden;position:relative">' +
+    '<div style="background:' + barColor + ';height:100%;width:' + pct + '%;transition:width .15s"></div></div>';
+  html += '<div style="font-size:11px;color:var(--text2);margin-top:4px">' + done + '/' + total + ' (' + pct + '%)' + (opts.sub ? ' · ' + opts.sub : '') + '</div>';
+  html += '</div>';
+  return html;
+}
+
 function _pdfiOnFilesChosen(input) {
   var files = input.files ? Array.prototype.slice.call(input.files) : [];
   if (!files.length) return;
@@ -436,7 +451,7 @@ function _pdfiProcessFileQueue(files) {
   var chain = Promise.resolve();
   files.forEach(function(file, idx) {
     chain = chain.then(function() {
-      if (statusEl) statusEl.textContent = '⏳ กำลังอ่านไฟล์ ' + (idx + 1) + '/' + total + ' — ' + file.name;
+      if (statusEl) statusEl.innerHTML = _pdfiProgressBarHtml(idx, total, { label: '⏳ กำลังอ่านไฟล์ — ' + sanitize(file.name) });
       return ensurePdfJs()
         .then(function() { return file.arrayBuffer(); })
         .then(_pdfiExtractLines)
@@ -610,8 +625,15 @@ function _pdfiShowQueueList() {
   var selected = _pdfiQueue.filter(function(q) { return _pdfiQueueBulkAction(q) && q.selected; }).length;
   var anyDuplicatePending = _pdfiQueue.some(function(q) { return q.status === 'pending' && q.duplicate; });
 
+  var resolved = c.done + c.errors + c.skipped;
   var html = '<div class="hint" style="margin-bottom:10px">อ่านไฟล์ครบแล้ว ' + c.total + ' ไฟล์ — กด "▸" เพื่อดูสรุปย่อแต่ละไฟล์ในนี้ได้เลย ไฟล์ที่จับคู่ Dealer/PO ได้ชัดเจนไม่กำกวม ติ๊กเลือกแล้วกด "สร้าง/บันทึกที่เลือก" พร้อมกันได้ (ทั้งเพิ่มรอบส่งมอบให้ SO เดิม และสร้าง SO ใหม่) ส่วนไฟล์ที่กำกวมยังต้องกด "ตรวจสอบ" ทีละไฟล์</div>';
-  html += '<div style="font-size:12px;color:var(--text2);margin-bottom:8px">เสร็จแล้ว ' + c.done + ' · ข้ามแล้ว ' + c.skipped + ' · ดึงข้อมูลไม่ได้ ' + c.errors + ' · เหลืออีก ' + Math.max(0, c.total - c.done - c.errors - c.skipped) + '</div>';
+  html += _pdfiProgressBarHtml(resolved, c.total, {
+    errors: c.errors > 0,
+    sub: 'สำเร็จ ' + c.done + ' · ข้าม ' + c.skipped + ' · ดึงไม่ได้ ' + c.errors + ' · เหลืออีก ' + Math.max(0, c.total - resolved)
+  });
+  if (resolved >= c.total && c.total > 0) {
+    html += '<div style="font-size:12.5px;font-weight:600;margin-bottom:8px;color:' + (c.errors ? '#b45309' : '#16a34a') + '">' + (c.errors ? '⚠️ ดำเนินการครบทุกไฟล์แล้ว แต่มีไฟล์ที่ผิดพลาด ' + c.errors + ' ไฟล์' : '✅ นำเข้าครบทุกไฟล์แล้ว') + '</div>';
+  }
 
   if (eligible > 0 || anyDuplicatePending) {
     html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">';
@@ -770,62 +792,91 @@ function _pdfiCreateNewSOFromParsed(dealerMatch, parsed, postStatus) {
 // ในชุดเดียวกัน (ที่ยังไม่ถึงคิว) จะค้างเป็น "pending" เงียบๆ ไม่มีสถานะ/เหตุผลบอกเลยว่าทำไมไม่ถูกสร้าง — ผู้ใช้
 // เจอว่า import 30 ไฟล์ได้ไม่ครบ ต้อง import ใหม่ทั้งหมดถึงจะรู้ (ไฟล์ที่สำเร็จไปแล้วจะขึ้นเตือน "ซ้ำ" ไฟล์ที่ยัง
 // ไม่สำเร็จจะไม่ซ้ำ) — ตอนนี้ไฟล์ที่พลาดจะถูก mark เป็น 'error' พร้อมเหตุผลให้เห็นในหน้าคิวทันที ไม่กระทบไฟล์อื่น
+// ประมวลผลไฟล์เดียว (idx ใน _pdfiQueue) — คืนค่า 'round'|'created'|'ambiguous'|'error' และปรับ counts ที่ส่งเข้ามาให้
+function _pdfiQueueBulkCommitOne(idx, postStatus, counts) {
+  var q = _pdfiQueue[idx];
+  var parsed = q.parsed;
+  try {
+    var liveCandidates = _pdfiFindCandidateSOs(q.dealerMatch, parsed.poNo);
+    var exactLive = liveCandidates.filter(function(c) { return c.reason === 'exact'; });
+
+    if (exactLive.length === 1) {
+      var soId = exactLive[0].so.id;
+      var s = ST.getOne('salesOrders', soId);
+      if (!s) { q.status = 'error'; q.error = 'ไม่พบ SO ที่จับคู่ไว้ (อาจถูกลบไปแล้วระหว่างนำเข้า)'; q.selected = false; counts.fail++; return; }
+      var roundItems = _pdfiBuildRoundItemsFromParsed(soId, parsed);
+      if (!roundItems || !roundItems.length) { q.status = 'error'; q.error = 'ไม่มีรายการที่จำนวน > 0 ให้บันทึกส่งมอบ'; q.selected = false; counts.fail++; return; }
+      var dueSuggest = parsed.dueDateIso || (typeof _soSuggestPaymentDueDate === 'function' ? _soSuggestPaymentDueDate(s.dealerId, parsed.invoiceDateIso || '') : '');
+      var recorded = soRecordShipmentRound(soId, roundItems, parsed.doNoRaw || '', parsed.invoiceNo || '', parsed.invoiceDateIso || '', 'นำเข้าจาก PDF ใบกำกับภาษี ' + (parsed.invoiceNo || ''), dueSuggest || '');
+      if (!recorded) { q.status = 'error'; q.error = 'ไม่มีรายการที่พร้อมส่งให้บันทึก'; q.selected = false; counts.fail++; return; }
+      _pdfiApplyPostImportStatus(soId, postStatus);
+      q.status = 'committed';
+      q.error = null;
+      q.selected = false;
+      counts.round++;
+    } else if (liveCandidates.length === 0) {
+      var saved = _pdfiCreateNewSOFromParsed(q.dealerMatch, parsed, postStatus);
+      if (!saved) { q.status = 'error'; q.error = 'สร้าง SO ไม่สำเร็จ (ไม่มีรายการสินค้าที่จับคู่ได้)'; q.selected = false; counts.fail++; return; }
+      q.status = 'created';
+      q.error = null;
+      q.selected = false;
+      counts.created++;
+    } else {
+      // กลายเป็นกำกวมระหว่างทาง (เช่นเจอ PO ใกล้เคียงหลายใบหลังไฟล์ก่อนหน้าสร้าง SO ใหม่ไป) — ปล่อยเป็น
+      // pending ไว้เหมือนเดิม ให้ผู้ใช้ตรวจเองผ่านปุ่ม "ตรวจสอบ" แทนที่จะเดาให้ (ไม่ใช่ error เพราะไม่ใช่
+      // ความล้มเหลว แค่ต้องให้คนตัดสินใจเอง)
+      q.selected = false;
+      counts.ambiguous++;
+    }
+  } catch (err) {
+    q.status = 'error';
+    q.error = 'เกิดข้อผิดพลาดระหว่างบันทึก: ' + (err && err.message ? err.message : String(err));
+    q.selected = false;
+    counts.fail++;
+  }
+}
+
+// รันทีละไฟล์แบบ async (setTimeout คั่นแต่ละไฟล์) แทนที่จะวน forEach รวดเดียว เพื่อให้เบราว์เซอร์มีจังหวะวาดหน้าจอ
+// ใหม่ระหว่างทาง — แสดงแถบความคืบหน้าสดๆ ว่าทำไปกี่ไฟล์จากทั้งหมดแล้วระหว่างกำลังนำเข้า ไม่ใช่เห็นผลตอนจบทีเดียว
 function _pdfiQueueBulkCommit() {
   var targets = [];
   _pdfiQueue.forEach(function(q, idx) { if (_pdfiQueueBulkAction(q) && q.selected) targets.push(idx); });
   if (!targets.length) return;
   var postStatus = (document.getElementById('pdfiPostStatus') || {}).value || '';
-  var createdCount = 0, roundCount = 0, failCount = 0, ambiguousCount = 0;
-  targets.forEach(function(idx) {
-    var q = _pdfiQueue[idx];
-    var parsed = q.parsed;
-    try {
-      var liveCandidates = _pdfiFindCandidateSOs(q.dealerMatch, parsed.poNo);
-      var exactLive = liveCandidates.filter(function(c) { return c.reason === 'exact'; });
+  var total = targets.length;
+  var counts = { created: 0, round: 0, fail: 0, ambiguous: 0 };
+  var i = 0;
 
-      if (exactLive.length === 1) {
-        var soId = exactLive[0].so.id;
-        var s = ST.getOne('salesOrders', soId);
-        if (!s) { q.status = 'error'; q.error = 'ไม่พบ SO ที่จับคู่ไว้ (อาจถูกลบไปแล้วระหว่างนำเข้า)'; q.selected = false; failCount++; return; }
-        var roundItems = _pdfiBuildRoundItemsFromParsed(soId, parsed);
-        if (!roundItems || !roundItems.length) { q.status = 'error'; q.error = 'ไม่มีรายการที่จำนวน > 0 ให้บันทึกส่งมอบ'; q.selected = false; failCount++; return; }
-        var dueSuggest = parsed.dueDateIso || (typeof _soSuggestPaymentDueDate === 'function' ? _soSuggestPaymentDueDate(s.dealerId, parsed.invoiceDateIso || '') : '');
-        var recorded = soRecordShipmentRound(soId, roundItems, parsed.doNoRaw || '', parsed.invoiceNo || '', parsed.invoiceDateIso || '', 'นำเข้าจาก PDF ใบกำกับภาษี ' + (parsed.invoiceNo || ''), dueSuggest || '');
-        if (!recorded) { q.status = 'error'; q.error = 'ไม่มีรายการที่พร้อมส่งให้บันทึก'; q.selected = false; failCount++; return; }
-        _pdfiApplyPostImportStatus(soId, postStatus);
-        q.status = 'committed';
-        q.error = null;
-        q.selected = false;
-        roundCount++;
-      } else if (liveCandidates.length === 0) {
-        var saved = _pdfiCreateNewSOFromParsed(q.dealerMatch, parsed, postStatus);
-        if (!saved) { q.status = 'error'; q.error = 'สร้าง SO ไม่สำเร็จ (ไม่มีรายการสินค้าที่จับคู่ได้)'; q.selected = false; failCount++; return; }
-        q.status = 'created';
-        q.error = null;
-        q.selected = false;
-        createdCount++;
-      } else {
-        // กลายเป็นกำกวมระหว่างทาง (เช่นเจอ PO ใกล้เคียงหลายใบหลังไฟล์ก่อนหน้าสร้าง SO ใหม่ไป) — ปล่อยเป็น
-        // pending ไว้เหมือนเดิม ให้ผู้ใช้ตรวจเองผ่านปุ่ม "ตรวจสอบ" แทนที่จะเดาให้ (ไม่ใช่ error เพราะไม่ใช่
-        // ความล้มเหลว แค่ต้องให้คนตัดสินใจเอง)
-        q.selected = false;
-        ambiguousCount++;
-      }
-    } catch (err) {
-      q.status = 'error';
-      q.error = 'เกิดข้อผิดพลาดระหว่างบันทึก: ' + (err && err.message ? err.message : String(err));
-      q.selected = false;
-      failCount++;
+  function renderRunningProgress(doneCount, currentName) {
+    var html = _pdfiProgressBarHtml(doneCount, total, {
+      errors: counts.fail > 0,
+      label: doneCount < total ? '⏳ กำลังนำเข้า — ' + sanitize(currentName || '') : '✅ ดำเนินการครบแล้ว',
+      sub: 'สำเร็จ ' + (counts.created + counts.round) + ' · ล้มเหลว ' + counts.fail + ' · กำกวม ' + counts.ambiguous
+    });
+    openM('📄 กำลังนำเข้า PDF...', html);
+  }
+
+  function step() {
+    if (i >= targets.length) {
+      var parts = [];
+      if (counts.created) parts.push('สร้าง SO ใหม่ ' + counts.created + ' ไฟล์');
+      if (counts.round) parts.push('บันทึกส่งมอบ ' + counts.round + ' ไฟล์');
+      if (counts.ambiguous) parts.push('กลายเป็นกำกวม ต้องตรวจเอง ' + counts.ambiguous + ' ไฟล์');
+      if (counts.fail) parts.push('⚠️ ล้มเหลว ' + counts.fail + ' ไฟล์ (ดูเหตุผลในรายการคิวแต่ละไฟล์)');
+      toast((counts.fail ? '⚠️ ' : '✅ ') + (parts.join(' · ') || 'ไม่มีไฟล์ที่ประมวลผล'));
+      closeMForce();
+      _pdfiShowQueueList();
+      return;
     }
-  });
-  closeMForce();
-  var parts = [];
-  if (createdCount) parts.push('สร้าง SO ใหม่ ' + createdCount + ' ไฟล์');
-  if (roundCount) parts.push('บันทึกส่งมอบ ' + roundCount + ' ไฟล์');
-  if (ambiguousCount) parts.push('กลายเป็นกำกวม ต้องตรวจเอง ' + ambiguousCount + ' ไฟล์');
-  if (failCount) parts.push('⚠️ ล้มเหลว ' + failCount + ' ไฟล์ (ดูเหตุผลในรายการคิวแต่ละไฟล์)');
-  toast((failCount ? '⚠️ ' : '✅ ') + (parts.join(' · ') || 'ไม่มีไฟล์ที่ประมวลผล'));
-  _pdfiShowQueueList();
+    var idx = targets[i];
+    renderRunningProgress(i, _pdfiQueue[idx].name);
+    setTimeout(function() {
+      _pdfiQueueBulkCommitOne(idx, postStatus, counts);
+      i++;
+      step();
+    }, 0);
+  }
+  step();
 }
 
 // ป้ายลอยมุมจอ — อยู่นอก modal หลัก เลยยังอยู่ต่อแม้เปิดฟอร์มสร้าง SO/ปิด modal ไปแล้ว ให้กลับมาที่คิวได้ตลอด
