@@ -2607,7 +2607,7 @@ function renderEditQuotationPage(quote) {
   html += '<div class="card" style="margin-bottom:16px">';
   html += '<h2>📦 รายการสินค้า <span class="ml"><button id="btnToggleCost" class="btn bsm ' + (showQuotationCost ? 'bp' : 'bo') + '" onclick="toggleQuotationCostView()" title="แสดง/ซ่อนต้นทุน-กำไร">📊 กำไร</button>' +
     '<button class="btn bsm bo" onclick="toggleQuotationItemsFullscreen()" title="ขยายเต็มจอ — เห็นทุกคอลัมน์โดยไม่ต้องเลื่อน">⛶ ขยายเต็มจอ</button>' +
-    '<button class="btn bsm bo" onclick="showExportQTTemplateM(quotationItems, \'' + sanitize(quote.quoteNo || 'QT') + '\')" title="Export รายการสินค้าเป็นไฟล์ QT Template ของบริษัท สำหรับ import เข้าระบบ">📤 Export QT Template</button></span></h2>';
+    '<button class="btn bsm bo" onclick="showExportQTTemplateM(quotationItems, ' + jsArg(quote.quoteNo || 'QT') + ', ' + jsArg(quote.projectName || quote.dealerName || '') + ')" title="Export รายการสินค้าเป็นไฟล์ QT Template ของบริษัท สำหรับ import เข้าระบบ">📤 Export QT Template</button></span></h2>';
 
   // ส่วนลดเงินสด (กรณีลูกค้าชำระเงินสด) — ตั้งค่าเดียวแล้วกดใส่ให้ทุกแถวในตารางด้านล่างได้เลย ไม่ต้องกรอกทีละรายการ
   html += '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px;padding:8px 10px;background:var(--bg2);border-radius:8px">' +
@@ -3230,19 +3230,20 @@ function rMarginAnalysis(el) {
 // EXPORT: QT TEMPLATE (ไฟล์เทมเพลตของบริษัท สำหรับนำไป import เข้าระบบ)
 // ================================================================
 // เทมเพลตมีแค่หัวตาราง 9 คอลัมน์: Item No./Article/Vendor Article/Article Desc./Qty/Dealer Price/
-// Total Price/Warranty/Header Text — ระบบไม่มี field "Vendor Article" กับ "Warranty" เก็บไว้เลย เลย map
-// Article = SKU ในระบบ, Dealer Price = ราคาต่อหน่วยหลังหักส่วนลดเงินสด (ราคาสุทธิจริงที่ใช้คิดยอดรวม),
-// ส่วน Vendor Article เว้นว่างเสมอ, Warranty/Header Text ให้ผู้ใช้กรอกเองตอน export (ไม่มีที่เก็บถาวรในระบบ)
+// Total Price/Warranty/Header Text — ระบบไม่มี field "Warranty" เก็บไว้เลย เลย map Article = SKU,
+// Vendor Article = EAN ในแคตตาล็อก (ยืนยันกับผู้ใช้แล้ว 2026-12-23), Dealer Price = ราคาต่อหน่วยหลังหัก
+// ส่วนลดเงินสด (ราคาสุทธิจริงที่ใช้คิดยอดรวม) — Warranty/Header Text ให้ผู้ใช้กรอกเองตอน export (ไม่มีที่
+// เก็บถาวรในระบบ) โดย Header Text ตั้งค่าเริ่มต้นเป็นชื่อโครงการ/Dealer ของใบเสนอราคาให้ (แก้ไขได้ก่อน export)
 var QT_TEMPLATE_HEADERS = ['Item No.', 'Article', 'Vendor Article', 'Article Desc.', 'Qty', 'Dealer Price', 'Total Price', 'Warranty', 'Header Text'];
 
-function showExportQTTemplateM(items, defaultFileName) {
+function showExportQTTemplateM(items, defaultFileName, defaultHeaderText) {
   if (!items || !items.length) { toast('⚠️ ยังไม่มีรายการสินค้า'); return; }
   window._qtExportItems = items;
   window._qtExportFileName = defaultFileName || 'QT';
   var h = '<div style="max-width:420px">';
   h += '<div class="hint" style="margin-bottom:10px">export รายการสินค้า ' + items.length + ' รายการ เป็นไฟล์ตาม QT Template ของบริษัท</div>';
   h += '<div class="fg"><label>🛡️ Warranty (ใส่ให้ทุกรายการ ถ้ามี)</label><input type="text" id="qtExpWarranty" class="fm-input" placeholder="เช่น 1 Year"></div>';
-  h += '<div class="fg"><label>📝 Header Text (ถ้ามี — ใส่แถวแรก)</label><input type="text" id="qtExpHeaderText" class="fm-input" placeholder="เช่น ชื่อโครงการ/อ้างอิง"></div>';
+  h += '<div class="fg"><label>📝 Header Text (ถ้ามี — ใส่แถวแรก)</label><input type="text" id="qtExpHeaderText" class="fm-input" value="' + sanitize(defaultHeaderText || '') + '" placeholder="เช่น ชื่อโครงการ/อ้างอิง"></div>';
   h += '<div class="fm-actions" style="margin-top:12px"><button class="btn" onclick="closeMForce()">ยกเลิก</button><button class="btn bp" onclick="_qtExportConfirm()">📥 Export</button></div>';
   h += '</div>';
   openM('📤 Export QT Template', h);
@@ -3268,10 +3269,11 @@ function _exportQTTemplate_impl(items, opts) {
     var qty = Number(it.quantity) || 1;
     var cashPct = Number(it.cashDiscountPercent) || 0;
     var dealerPrice = Math.round((Number(it.unitPrice) || 0) * (1 - cashPct / 100) * 100) / 100;
+    var prod = it.sku ? getProductBySku(it.sku) : null;
     rows.push([
       i + 1,
       it.sku || '',
-      '',
+      (prod && prod.ean) || '',
       it.name || '',
       qty,
       dealerPrice,
