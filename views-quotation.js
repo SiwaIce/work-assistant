@@ -1118,6 +1118,7 @@ function rQuoteEstimator(el) {
   html += '<button class="btn bo" style="flex:1" onclick="estimatorItems=[];_editingSolutionId=null;renderEstimatorItemsTable();">🗑️ ล้างทั้งหมด</button>';
   html += '</div>';
   html += '<button class="btn bo" style="width:100%;margin-top:6px" onclick="copyEstimatorItemsList()">📋 ก็อปปี้รายการสินค้า (สำหรับ Project Pipeline)</button>';
+  html += '<button class="btn bo" style="width:100%;margin-top:6px" onclick="showExportQTTemplateM(estimatorItems, \'QT-estimate\')" title="Export รายการสินค้าเป็นไฟล์ QT Template ของบริษัท สำหรับ import เข้าระบบ">📤 Export QT Template</button>';
   html += '<button class="btn bo" style="width:100%;margin-top:6px" onclick="estimatorToQuotation()">➡️ แปลงเป็นใบเสนอราคาจริง (ผูก Dealer)</button>';
   html += '</div>';
 
@@ -2605,7 +2606,8 @@ function renderEditQuotationPage(quote) {
   // Products Section
   html += '<div class="card" style="margin-bottom:16px">';
   html += '<h2>📦 รายการสินค้า <span class="ml"><button id="btnToggleCost" class="btn bsm ' + (showQuotationCost ? 'bp' : 'bo') + '" onclick="toggleQuotationCostView()" title="แสดง/ซ่อนต้นทุน-กำไร">📊 กำไร</button>' +
-    '<button class="btn bsm bo" onclick="toggleQuotationItemsFullscreen()" title="ขยายเต็มจอ — เห็นทุกคอลัมน์โดยไม่ต้องเลื่อน">⛶ ขยายเต็มจอ</button></span></h2>';
+    '<button class="btn bsm bo" onclick="toggleQuotationItemsFullscreen()" title="ขยายเต็มจอ — เห็นทุกคอลัมน์โดยไม่ต้องเลื่อน">⛶ ขยายเต็มจอ</button>' +
+    '<button class="btn bsm bo" onclick="showExportQTTemplateM(quotationItems, \'' + sanitize(quote.quoteNo || 'QT') + '\')" title="Export รายการสินค้าเป็นไฟล์ QT Template ของบริษัท สำหรับ import เข้าระบบ">📤 Export QT Template</button></span></h2>';
 
   // ส่วนลดเงินสด (กรณีลูกค้าชำระเงินสด) — ตั้งค่าเดียวแล้วกดใส่ให้ทุกแถวในตารางด้านล่างได้เลย ไม่ต้องกรอกทีละรายการ
   html += '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px;padding:8px 10px;background:var(--bg2);border-radius:8px">' +
@@ -3222,6 +3224,68 @@ function rMarginAnalysis(el) {
 
   el.innerHTML = html;
   if (typeof initDatePickers === 'function') initDatePickers();
+}
+
+// ================================================================
+// EXPORT: QT TEMPLATE (ไฟล์เทมเพลตของบริษัท สำหรับนำไป import เข้าระบบ)
+// ================================================================
+// เทมเพลตมีแค่หัวตาราง 9 คอลัมน์: Item No./Article/Vendor Article/Article Desc./Qty/Dealer Price/
+// Total Price/Warranty/Header Text — ระบบไม่มี field "Vendor Article" กับ "Warranty" เก็บไว้เลย เลย map
+// Article = SKU ในระบบ, Dealer Price = ราคาต่อหน่วยหลังหักส่วนลดเงินสด (ราคาสุทธิจริงที่ใช้คิดยอดรวม),
+// ส่วน Vendor Article เว้นว่างเสมอ, Warranty/Header Text ให้ผู้ใช้กรอกเองตอน export (ไม่มีที่เก็บถาวรในระบบ)
+var QT_TEMPLATE_HEADERS = ['Item No.', 'Article', 'Vendor Article', 'Article Desc.', 'Qty', 'Dealer Price', 'Total Price', 'Warranty', 'Header Text'];
+
+function showExportQTTemplateM(items, defaultFileName) {
+  if (!items || !items.length) { toast('⚠️ ยังไม่มีรายการสินค้า'); return; }
+  window._qtExportItems = items;
+  window._qtExportFileName = defaultFileName || 'QT';
+  var h = '<div style="max-width:420px">';
+  h += '<div class="hint" style="margin-bottom:10px">export รายการสินค้า ' + items.length + ' รายการ เป็นไฟล์ตาม QT Template ของบริษัท</div>';
+  h += '<div class="fg"><label>🛡️ Warranty (ใส่ให้ทุกรายการ ถ้ามี)</label><input type="text" id="qtExpWarranty" class="fm-input" placeholder="เช่น 1 Year"></div>';
+  h += '<div class="fg"><label>📝 Header Text (ถ้ามี — ใส่แถวแรก)</label><input type="text" id="qtExpHeaderText" class="fm-input" placeholder="เช่น ชื่อโครงการ/อ้างอิง"></div>';
+  h += '<div class="fm-actions" style="margin-top:12px"><button class="btn" onclick="closeMForce()">ยกเลิก</button><button class="btn bp" onclick="_qtExportConfirm()">📥 Export</button></div>';
+  h += '</div>';
+  openM('📤 Export QT Template', h);
+}
+
+function _qtExportConfirm() {
+  var warranty = (document.getElementById('qtExpWarranty').value || '').trim();
+  var headerText = (document.getElementById('qtExpHeaderText').value || '').trim();
+  var items = window._qtExportItems || [];
+  var fileName = window._qtExportFileName || 'QT';
+  closeMForce();
+  ensureXLSX().then(function() {
+    _exportQTTemplate_impl(items, { warranty: warranty, headerText: headerText, fileName: fileName });
+  }).catch(function(e) {
+    if (typeof toast === 'function') toast('⚠️ โหลดไลบรารีไม่สำเร็จ: ' + (e && e.message || e), true);
+  });
+}
+
+function _exportQTTemplate_impl(items, opts) {
+  opts = opts || {};
+  var rows = [QT_TEMPLATE_HEADERS.slice()];
+  items.forEach(function(it, i) {
+    var qty = Number(it.quantity) || 1;
+    var cashPct = Number(it.cashDiscountPercent) || 0;
+    var dealerPrice = Math.round((Number(it.unitPrice) || 0) * (1 - cashPct / 100) * 100) / 100;
+    rows.push([
+      i + 1,
+      it.sku || '',
+      '',
+      it.name || '',
+      qty,
+      dealerPrice,
+      Math.round(dealerPrice * qty * 100) / 100,
+      opts.warranty || '',
+      i === 0 ? (opts.headerText || '') : ''
+    ]);
+  });
+  var wb = XLSX.utils.book_new();
+  var ws = XLSX.utils.aoa_to_sheet(rows);
+  ws['!cols'] = [{ wch: 8 }, { wch: 19 }, { wch: 15 }, { wch: 55 }, { wch: 5 }, { wch: 12 }, { wch: 12 }, { wch: 10 }, { wch: 14 }];
+  XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+  XLSX.writeFile(wb, opts.fileName + '-' + _td() + '.xlsx');
+  toast('📥 Export QT Template แล้ว (' + items.length + ' รายการ)');
 }
 
 // ================================================================
