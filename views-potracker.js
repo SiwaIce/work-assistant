@@ -5,6 +5,7 @@
 
 var poTrackerFlt = 'all'; // all | notdone | done
 var poTrackerDealerFlt = '';
+var poTrackerCompletenessMonth = ''; // ตัวกรองเดือนของแท็บ "📊 เช็คครบถ้วน" ('' = ทุกช่วง) — ดู views-invoicecompleteness.js
 var poTrackerTypeFlt = ''; // '' | project | runrate — แยก SO โครงการ กับ Run rate
 var poTrackerMainTab = 'summary'; // summary | cards — แยก tab สรุปรายการสินค้า กับ การ์ด PO/SO (แสดงเฉพาะตอนเลือก Dealer แล้ว) | reserve1021 — แท็บติดตามการจองคลัง 1021 (แสดงได้ทุกเมื่อ ไม่ต้องเลือก Dealer) | byProduct — แท็บ "📦 ตาม PO / 📋 ตาม SO / 🧰 ตามสินค้า" (ของเดิมในหน้า Dealer มาไว้ตรงนี้ด้วย + โหมดรวมทุก Dealer, เปิดได้ทุกเมื่อไม่ต้องเลือก Dealer ก่อนก็ได้)
 var poTrackerProductAllDealer = false; // ใช้เฉพาะแท็บ byProduct — false = ดูเฉพาะ Dealer ที่เลือกอยู่ (poTrackerDealerFlt) | true = รวมทุก Dealer
@@ -956,6 +957,7 @@ function _poTrackerMoreMenuHtml() {
     '<button onclick="closeOvMenu();go(\'poTrackerDealer\'' + dealerGo + ')">🏪 ดูแยกตาม Dealer</button>' +
     '<button onclick="closeOvMenu();poTrackerMainTab=(poTrackerMainTab===\'reserve1021\'?\'summary\':\'reserve1021\');render()">🔖 จองคลัง 1021</button>' +
     '<button onclick="closeOvMenu();poTrackerMainTab=(poTrackerMainTab===\'invoice\'?\'summary\':\'invoice\');render()">🧾 Track Invoice</button>' +
+    '<button onclick="closeOvMenu();poTrackerMainTab=(poTrackerMainTab===\'completeness\'?\'summary\':\'completeness\');render()">📊 เช็คครบถ้วน PO/Invoice</button>' +
     '<hr>' +
     '<div class="ov-grp-label">Export / Import</div>' +
     '<button onclick="closeOvMenu();poTrackerExportXlsx()">📤 Export Excel</button>' +
@@ -1117,6 +1119,12 @@ function rPOTracker(el) {
 
   if (poTrackerMainTab === 'invoice') {
     html += _poTrackerInvoiceTrackHtml();
+    el.innerHTML = html;
+    return;
+  }
+
+  if (poTrackerMainTab === 'completeness') {
+    html += _poTrackerCompletenessHtml();
     el.innerHTML = html;
     return;
   }
@@ -2354,6 +2362,26 @@ function _poTrackerInvoiceTrackHtml() {
       '<td style="padding:6px 10px;text-align:right">' + fmtMoney(grandTotal) + '</td><td></td></tr>';
     html += '</tbody></table></div></div>';
   });
+  html += '</div>';
+  return html;
+}
+
+// หน้า "📊 เช็คครบถ้วน PO/Invoice" — ดูว่า Invoice ที่บันทึก/import เข้าระบบครบกับ PO ลูกค้าไหม
+// ใช้ dealer filter เดิมของ PO Tracker (poTrackerDealerFlt) ร่วมกับตัวกรองเดือนของแท็บนี้เอง (poTrackerCompletenessMonth)
+// คำนวณ/แสดงผลผ่านฟังก์ชันกลางใน views-invoicecompleteness.js (ใช้ร่วมกับแท็บเดียวกันในเมนู SO)
+function _poTrackerCompletenessHtml() {
+  var months = _icAvailableMonths();
+  var html = '<div class="card" style="padding:16px">';
+  html += '<div style="font-weight:600;margin-bottom:10px">📊 เช็คความครบถ้วน Invoice ↔ PO ↔ SO</div>';
+  html += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">';
+  html += '<select class="inp" style="max-width:160px" onchange="poTrackerCompletenessMonth=this.value;render()">';
+  html += '<option value="">-- ทุกช่วง --</option>';
+  months.forEach(function(ym) { html += '<option value="' + ym + '"' + (poTrackerCompletenessMonth === ym ? ' selected' : '') + '>' + _icMonthLabel(ym) + '</option>'; });
+  html += '</select>';
+  html += '<div class="hint" style="align-self:center">Dealer: ใช้ตัวกรอง Dealer ของ PO Tracker ด้านบน (ตอนนี้: ' + (poTrackerDealerFlt ? sanitize(poTrackerDealerFlt) : 'ทุก Dealer') + ')</div>';
+  html += '</div>';
+  var data = soInvoiceCompletenessData(poTrackerCompletenessMonth, poTrackerDealerFlt);
+  html += _icBodyHtml(data, 'pt');
   html += '</div>';
   return html;
 }

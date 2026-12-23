@@ -12,6 +12,9 @@ var _soTimelineExpandedIdx = null;
 // ต้อง scroll แนวนอนในกล่องแคบๆ ใช้งานยาก (เจอจากการสแกน UX 2026-08-23) เริ่มด้วย card อัตโนมัติถ้าจอแคบ
 // เหมือน pipeView/productViewMode ที่ทำ pattern นี้ไว้แล้ว
 var soViewMode = (typeof window !== 'undefined' && window.innerWidth < 768) ? 'card' : 'table';
+// soViewMode === 'completeness' — แท็บ "📊 เช็ค Invoice ครบไหม" (ดู views-invoicecompleteness.js, ใช้ร่วมกับแท็บเดียวกันใน PO Tracker)
+var soComplMonth = ''; // '' = ทุกช่วง
+var soComplDealerFlt = ''; // '' = ทุก Dealer
 
 // สถานะนี้คือสถานะ "เอกสาร/งานธุรการ" ล้วนๆ — คุมด้วยมือตามปกติ ไม่ผูกกับว่าสินค้าพร้อมส่งจริงหรือยัง
 // ความพร้อมส่งจริง (สินค้าบางชิ้นต้อง QI บางชิ้นไม่ต้อง คนละคลังกัน) คำนวณแยกต่างหากแบบ real-time ต่อรายการ ดู soComputeReadiness()
@@ -1293,6 +1296,7 @@ function rSalesOrders(el) {
     '<div style="display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden">' +
     '<button class="btn bsm' + (soViewMode==='card'?' bp':'') + '" style="border-radius:0" onclick="soViewMode=\'card\';render()">🗂️ Card</button>' +
     '<button class="btn bsm' + (soViewMode==='table'?' bp':'') + '" style="border-radius:0" onclick="soViewMode=\'table\';render()">📋 Table</button>' +
+    '<button class="btn bsm' + (soViewMode==='completeness'?' bp':'') + '" style="border-radius:0" onclick="soViewMode=\'completeness\';render()" title="เช็คว่า Invoice ที่บันทึกไว้ครบกับ PO ลูกค้าไหม">📊 เช็ค Invoice ครบไหม</button>' +
     '</div>' +
     '<button class="btn ' + (soSelectMode ? 'bd' : 'bo') + '" onclick="toggleSOSelectMode()">☑️ ' + (soSelectMode ? 'ยกเลิก' : 'เลือก') + '</button>' +
     '<button class="btn bo" onclick="showPdfImportModal()" title="นำเข้าใบกำกับภาษี/invoice PDF เพื่อสร้าง SO พร้อมบันทึกส่งมอบย้อนหลังให้อัตโนมัติ">📄 นำเข้าจาก PDF</button>' +
@@ -1315,6 +1319,11 @@ function rSalesOrders(el) {
       '<div style="font-size:22px;font-weight:600">' + st.val + '</div></div>';
   });
   html += '</div>';
+
+  if (soViewMode === 'completeness') {
+    el.innerHTML = html + _soCompletenessHtml();
+    return;
+  }
 
   html += '<div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">' +
     '<input type="text" id="soSrc" placeholder="🔍 ค้นหา SO / Dealer / PO / Invoice / Model..." style="flex:1;min-width:200px" oninput="soSearchInput(this.value)" value="' + sanitize(soSearch) + '" autocomplete="off">' +
@@ -1364,6 +1373,31 @@ function rSalesOrders(el) {
   }
 
   el.innerHTML = html;
+}
+
+// แท็บ "📊 เช็ค Invoice ครบไหม" — มุมมองฝั่ง SO (เทียบกับแท็บเดียวกันใน PO Tracker ที่เน้นภาพรวมทุก Dealer)
+// ไม่ใช้ soFlt/soSearch เดิม (ไม่เกี่ยวกับตัวกรอง SO list ปกติ) มีตัวกรองเดือน/Dealer ของตัวเอง
+// คำนวณ/แสดงผลผ่านฟังก์ชันกลางใน views-invoicecompleteness.js
+function _soCompletenessHtml() {
+  var all = ST.getAll('salesOrders');
+  var dealerNames = Array.from(new Set(all.map(function(s) { return s.dealerName || ''; }).filter(Boolean))).sort();
+  var months = _icAvailableMonths();
+  var html = '<div class="card" style="padding:16px">';
+  html += '<div style="font-weight:600;margin-bottom:10px">📊 เช็คความครบถ้วน Invoice ↔ PO ↔ SO</div>';
+  html += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">';
+  html += '<select class="inp" style="max-width:160px" onchange="soComplMonth=this.value;render()">';
+  html += '<option value="">-- ทุกช่วง --</option>';
+  months.forEach(function(ym) { html += '<option value="' + ym + '"' + (soComplMonth === ym ? ' selected' : '') + '>' + _icMonthLabel(ym) + '</option>'; });
+  html += '</select>';
+  html += '<select class="inp" style="max-width:200px" onchange="soComplDealerFlt=this.value;render()">';
+  html += '<option value="">-- ทุก Dealer --</option>';
+  dealerNames.forEach(function(d) { html += '<option value="' + sanitize(d) + '"' + (soComplDealerFlt === d ? ' selected' : '') + '>' + sanitize(d) + '</option>'; });
+  html += '</select>';
+  html += '</div>';
+  var data = soInvoiceCompletenessData(soComplMonth, soComplDealerFlt);
+  html += _icBodyHtml(data, 'sol');
+  html += '</div>';
+  return html;
 }
 
 // ตาราง SO — แยกออกมาจาก rSalesOrders() เดิม (ไม่เปลี่ยนพฤติกรรม) เพื่อสลับกับ _soCardsHtml() ได้
