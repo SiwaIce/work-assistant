@@ -1296,6 +1296,7 @@ function rSalesOrders(el) {
     '</div>' +
     '<button class="btn ' + (soSelectMode ? 'bd' : 'bo') + '" onclick="toggleSOSelectMode()">☑️ ' + (soSelectMode ? 'ยกเลิก' : 'เลือก') + '</button>' +
     '<button class="btn bo" onclick="showPdfImportModal()" title="นำเข้าใบกำกับภาษี/invoice PDF เพื่อสร้าง SO พร้อมบันทึกส่งมอบย้อนหลังให้อัตโนมัติ">📄 นำเข้าจาก PDF</button>' +
+    '<button class="btn bo" onclick="showQuotePdfImportModal()" title="นำเข้าใบเสนอราคา (Quotation) PDF เพื่อดึง Dealer/เซล/รายการสินค้ามากรอกตอนสร้าง SO ใหม่">📄 นำเข้าใบเสนอราคา PDF</button>' +
     '<button class="btn bp" onclick="showCreateSOModal({})">➕ สร้าง SO</button></div></div>';
 
   // ใช้ class .stat-good/.stat-warn/.stat-bad/.stat-info (มีอยู่แล้วใน style.css พร้อม Light Theme override)
