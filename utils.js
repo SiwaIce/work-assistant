@@ -55,6 +55,12 @@ function ensurePdfJs() {
     pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
   });
 }
+// นำเข้า PDF PO ลูกค้า (views-pdfimport-po.js) — PO สแกน/เป็นรูปภาพไม่มี text layer (ต่างจากใบกำกับภาษี/
+// ใบเสนอราคาที่โหลดจากระบบบัญชีโดยตรง) ต้องอ่านด้วย OCR แทน โหลดเฉพาะตอนไฟล์ที่เลือกไม่มี text layer จริงๆ เท่านั้น
+function ensureTesseract() {
+  if (typeof Tesseract !== 'undefined') return Promise.resolve();
+  return _loadScriptOnce('tesseract', 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+}
 function ensureJexcel() {
   if (typeof jexcel !== 'undefined') return Promise.resolve();
   // jexcel ต้องมี jsuites โหลดก่อนเสมอ (เป็น dependency ของ UI widget) — โหลด CSS คู่กันไปพร้อมกัน ไม่ต้องรอ

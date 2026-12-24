@@ -311,10 +311,11 @@ function _pdfiFindDealerMatchDetailed(parsed) {
   return { dealer: null, certain: false };
 }
 
-// ตัดส่วนท้าย PO ที่มักใช้บอกรอบ/เวอร์ชันแทนที่จะเป็น PO คนละใบจริงๆ ออกก่อนเทียบ (เช่น "#2", "_REV1", "-R2")
+// ตัดส่วนท้าย PO ที่มักใช้บอกรอบ/เวอร์ชันแทนที่จะเป็น PO คนละใบจริงๆ ออกก่อนเทียบ (เช่น "#2", "_REV1", "-R2",
+// "_REV.1" — เจอรูปแบบมีจุดคั่นนี้จริงจาก PO ลูกค้า (views-pdfimport-po.js) จึงเพิ่ม "." เข้าไปในตัวคั่นที่ตัดได้)
 function _pdfiNormPO(po) {
   return (po || '')
-    .replace(/[\s_-]*(rev|r)[\s_-]*\d+$/i, '')
+    .replace(/[\s_.-]*(rev|r)[\s_.-]*\d+$/i, '')
     .replace(/#\d+$/, '')
     .trim().toLowerCase();
 }
