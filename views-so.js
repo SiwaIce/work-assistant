@@ -910,6 +910,8 @@ function _soSummaryHeaderLines(s) {
   lines.push('SO/ร่าง: ' + (s.soNumber || '-') + (s.pendingSoNumber ? ' (ยังไม่ได้เลข SO จริง)' : ''));
   if (s.customerPO) lines.push('PO ลูกค้า: ' + s.customerPO);
   lines.push('Dealer: ' + (s.dealerName || '-'));
+  var _soSumDealer = s.dealerId ? ST.getOne('dealers', s.dealerId) : null;
+  if (_soSumDealer && _soSumDealer.sisCode) lines.push('SiS Code: ' + _soSumDealer.sisCode);
   if (s.projectName) lines.push('ชื่อโครงการ: ' + s.projectName);
   if (s.projectNumber) lines.push('เลขที่โครงการ: ' + s.projectNumber);
   var _soSumPid = _soDisplayProjectId(s);
