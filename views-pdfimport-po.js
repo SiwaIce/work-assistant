@@ -340,6 +340,90 @@ function _pdfpoParsePO(lines, isOcr) {
   };
 }
 
+// ---------------------------------------------------------------- จำค่าที่ผู้ใช้เคยแก้ไว้ (ต่อ Dealer)
+//
+// OCR อ่านพลาดแบบเดิมซ้ำๆ ได้บ่อยสำหรับ PO จากบริษัทเดียวกัน (เทมเพลต/สแกนเนอร์/ฟอนต์เดิม) — เก็บค่าที่ผู้ใช้
+// แก้ไว้ (รหัสสินค้า/จำนวน/Dealer) เทียบกับค่าดิบที่ OCR อ่านได้ ผูกกับ Dealer เพื่อนำกลับมาใช้อัตโนมัติรอบถัดไป
+// ถ้าเจอค่าดิบตัวเดิมเป๊ะอีก — ยังคงแสดงในหน้าตรวจสอบเสมอเพื่อให้ผู้ใช้ยืนยัน/แก้ไขซ้ำได้ ไม่เขียน SO ตรงๆ
+var PDFPO_CORRECTIONS_KEY = 'v7_pdfpoCorrections';
+
+function _pdfpoLoadCorrections() {
+  try { return JSON.parse(localStorage.getItem(PDFPO_CORRECTIONS_KEY) || '{}'); } catch (e) { return {}; }
+}
+function _pdfpoSaveCorrections(c) {
+  try { localStorage.setItem(PDFPO_CORRECTIONS_KEY, JSON.stringify(c)); } catch (e) {}
+}
+function _pdfpoNormKey(s) { return (typeof _pdfiNormName === 'function') ? _pdfiNormName(s) : (s || '').replace(/\s+/g, '').toLowerCase(); }
+
+// จำว่า Dealer นี้ (เลือกเองหรือยืนยันแล้ว) ตรงกับเลขผู้เสียภาษี/ชื่อดิบจากไฟล์นี้ — ใช้เดาอัตโนมัติรอบถัดไป
+function _pdfpoRememberDealerMatch(parsed, dealerId) {
+  if (!dealerId) return;
+  var c = _pdfpoLoadCorrections();
+  if (parsed.taxId) { c.dealerByTax = c.dealerByTax || {}; c.dealerByTax[parsed.taxId] = dealerId; }
+  else if (parsed.dealerName) { c.dealerByName = c.dealerByName || {}; c.dealerByName[_pdfpoNormKey(parsed.dealerName)] = dealerId; }
+  _pdfpoSaveCorrections(c);
+}
+function _pdfpoRecallDealerMatch(parsed) {
+  var c = _pdfpoLoadCorrections();
+  if (parsed.taxId && c.dealerByTax && c.dealerByTax[parsed.taxId]) return c.dealerByTax[parsed.taxId];
+  if (parsed.dealerName && c.dealerByName) {
+    var id = c.dealerByName[_pdfpoNormKey(parsed.dealerName)];
+    if (id) return id;
+  }
+  return '';
+}
+
+function _pdfpoRememberSkuCorrection(dealerId, rawCode, sku) {
+  if (!dealerId || !rawCode || !sku) return;
+  var c = _pdfpoLoadCorrections();
+  c.perDealer = c.perDealer || {};
+  c.perDealer[dealerId] = c.perDealer[dealerId] || { skuByCode: {}, qtyByCode: {} };
+  c.perDealer[dealerId].skuByCode[rawCode] = sku;
+  _pdfpoSaveCorrections(c);
+}
+function _pdfpoRecallSkuCorrection(dealerId, rawCode) {
+  var c = _pdfpoLoadCorrections();
+  var byDealer = dealerId && c.perDealer && c.perDealer[dealerId];
+  return (byDealer && byDealer.skuByCode && byDealer.skuByCode[rawCode]) || '';
+}
+
+// เก็บคู่ "ค่าดิบที่ OCR อ่านได้" กับ "ค่าที่ถูกต้องผู้ใช้แก้ไว้" — ใช้ต่อเมื่อรอบถัดไป OCR อ่านรหัสเดิมได้
+// ค่าดิบตัวเดิมเป๊ะเท่านั้น (กันจำนวนสั่งซื้อจริงที่เปลี่ยนไปในแต่ละรอบมาปนกับการแก้ OCR)
+function _pdfpoRememberQtyCorrection(dealerId, rawCode, rawQty, correctedQty) {
+  if (!dealerId || !rawCode || rawQty === correctedQty) return;
+  var c = _pdfpoLoadCorrections();
+  c.perDealer = c.perDealer || {};
+  c.perDealer[dealerId] = c.perDealer[dealerId] || { skuByCode: {}, qtyByCode: {} };
+  c.perDealer[dealerId].qtyByCode[rawCode] = { raw: rawQty, corrected: correctedQty };
+  _pdfpoSaveCorrections(c);
+}
+function _pdfpoRecallQtyCorrection(dealerId, rawCode, rawQty) {
+  var c = _pdfpoLoadCorrections();
+  var byDealer = dealerId && c.perDealer && c.perDealer[dealerId];
+  var entry = byDealer && byDealer.qtyByCode && byDealer.qtyByCode[rawCode];
+  if (entry && Number(entry.raw) === Number(rawQty)) return entry.corrected;
+  return null;
+}
+
+// ลองจับคู่รหัสสินค้าที่ OCR อ่านได้แบบ "ใกล้เคียง" กับ SKU จริงในแคตตาล็อก (กันตัวอักษร/ตัวเลขผิดเพี้ยน 1-2 ตัว
+// เช่น "PO2026090010" อ่านเพี้ยนเป็น "PO02026090010" หรือเลข 0/O สลับกัน) ใช้เฉพาะตอนมีผู้สมัครเดียวที่ใกล้เคียง
+// ชัดเจน (ระยะห่าง Levenshtein ไม่เกิน ~20% ของความยาวรหัส และทิ้งห่างจากตัวรองลงมาชัดเจน) ไม่งั้นปล่อยว่างให้
+// ผู้ใช้เลือกเอง — ผลลัพธ์ยังคงต้องแสดง/แก้ไขได้ในหน้าตรวจสอบเสมอ ไม่ใช่การจับคู่แบบเงียบๆ
+function _pdfpoFuzzyMatchProduct(rawCode) {
+  var code = (rawCode || '').trim();
+  if (!code || code.length < 4 || typeof levenshteinDistance !== 'function' || typeof getAllProducts !== 'function') return null;
+  var all = getAllProducts().filter(function(p) { return p.sku; });
+  var bestP = null, bestDist = Infinity, secondDist = Infinity;
+  all.forEach(function(p) {
+    var dist = levenshteinDistance(code.toUpperCase(), String(p.sku).toUpperCase());
+    if (dist < bestDist) { secondDist = bestDist; bestDist = dist; bestP = p; }
+    else if (dist < secondDist) { secondDist = dist; }
+  });
+  var threshold = Math.max(1, Math.min(3, Math.round(code.length * 0.2)));
+  if (bestP && bestDist > 0 && bestDist <= threshold && bestDist < secondDist) return bestP;
+  return null;
+}
+
 // ---------------------------------------------------------------- state หน้าตรวจสอบ
 
 var _pdfpoState = null;
@@ -351,20 +435,43 @@ function _pdfpoStartConfirm(parsed, fileName) {
 
 function _pdfpoBuildState(parsed, fileName) {
   var dm = (typeof _pdfiFindDealerMatchDetailed === 'function') ? _pdfiFindDealerMatchDetailed(parsed) : { dealer: null, certain: false };
+  var dealerLearned = false;
+  if (!dm.certain) {
+    var recalledId = _pdfpoRecallDealerMatch(parsed);
+    var recalledDealer = recalledId ? ST.getOne('dealers', recalledId) : null;
+    if (recalledDealer) { dm = { dealer: recalledDealer, certain: true }; dealerLearned = true; }
+  }
   var items = parsed.items.map(function(raw) {
     var resolved = (typeof _pdfiResolveItem === 'function') ? _pdfiResolveItem(raw) : { model: raw.desc, sku: '', qty: raw.qty, unitPrice: raw.unitPrice };
+    var skuAuto = '';
+    if (!resolved.sku && dm.dealer) {
+      var rememberedSku = _pdfpoRecallSkuCorrection(dm.dealer.id, raw.code);
+      var prodR = rememberedSku ? getProductBySku(rememberedSku) : null;
+      if (prodR) { resolved = { model: prodR.name, sku: prodR.sku, qty: raw.qty, unitPrice: raw.unitPrice }; skuAuto = 'memory'; }
+    }
+    if (!resolved.sku) {
+      var fuzzyP = _pdfpoFuzzyMatchProduct(raw.code);
+      if (fuzzyP) { resolved = { model: fuzzyP.name, sku: fuzzyP.sku, qty: raw.qty, unitPrice: raw.unitPrice }; skuAuto = 'fuzzy'; }
+    }
+    var qty = raw.qty, qtyAuto = false;
+    if (dm.dealer) {
+      var remQty = _pdfpoRecallQtyCorrection(dm.dealer.id, raw.code, raw.qty);
+      if (remQty != null && Number(remQty) !== Number(raw.qty)) { qty = remQty; qtyAuto = true; }
+    }
     return {
       code: raw.code, desc: raw.desc,
       sku: resolved.sku || '', name: resolved.sku ? resolved.model : raw.desc,
-      qty: raw.qty, unitPrice: raw.unitPrice,
-      matched: !!resolved.sku, showQuickCreate: false
+      qty: qty, unitPrice: raw.unitPrice,
+      matched: !!resolved.sku, showQuickCreate: false,
+      origCode: raw.code, origQty: raw.qty,
+      skuAuto: skuAuto, qtyAuto: qtyAuto
     };
   });
   var candidates = (dm.dealer && typeof _pdfiFindCandidateSOs === 'function') ? _pdfiFindCandidateSOs(dm.dealer, parsed.poNo) : [];
   var exactCandidates = candidates.filter(function(c) { return c.reason === 'exact'; });
   _pdfpoState = {
     parsed: parsed, fileName: fileName,
-    dealerId: dm.dealer ? dm.dealer.id : '', dealerCertain: dm.certain,
+    dealerId: dm.dealer ? dm.dealer.id : '', dealerCertain: dm.certain, dealerLearned: dealerLearned,
     items: items,
     candidates: candidates,
     revTargetSoId: exactCandidates.length === 1 ? exactCandidates[0].so.id : ''
@@ -409,7 +516,11 @@ function _pdfpoRenderConfirm() {
   html += '<div style="font-size:12px;color:var(--text2);margin-bottom:4px">🏢 Dealer (จากเลขผู้เสียภาษี ' + sanitize(parsed.taxId || '-') + ')</div>';
   var dealerNow = st.dealerId ? ST.getOne('dealers', st.dealerId) : null;
   if (dealerNow && st.dealerCertain) {
-    html += '<div style="font-weight:600">✅ ' + sanitize(dealerNow.name) + '</div>';
+    html += '<div style="font-weight:600">✅ ' + sanitize(dealerNow.name) +
+      (st.dealerLearned ? ' <span style="font-size:10px;font-weight:400;color:#2563eb">🧠 จำจากครั้งก่อน</span>' : '') + '</div>';
+    if (st.dealerLearned) {
+      html += '<button class="btn bo bsm" style="font-size:10px;padding:2px 8px;margin-top:4px" onclick="_pdfpoForceDealerPicker()">เปลี่ยน Dealer</button>';
+    }
   } else {
     html += '<div style="color:#b45309;font-size:12px;margin-bottom:6px">⚠️ ' + (dealerNow ? 'จับคู่แบบไม่ชัดเจน (ชื่อใกล้เคียง "' + sanitize(parsed.dealerName || '') + '")' : 'ไม่พบ Dealer ที่ตรงกับเลขผู้เสียภาษี/ชื่อนี้') + ' — กรุณายืนยัน/เลือก Dealer ที่ถูกต้องก่อนดำเนินการต่อ</div>';
     var dealersAll = ST.getAll('dealers');
@@ -491,7 +602,12 @@ function _pdfpoRenderConfirm() {
         html += '</div>';
       }
     } else {
-      html += '<div style="margin-top:4px"><span style="font-size:10px;color:#16a34a;font-weight:700">✓ ตรง SKU ในระบบ</span></div>';
+      var skuBadge = it.skuAuto === 'memory' ? ' <span style="font-size:10px;color:#2563eb">🧠 จำจากครั้งก่อน — ตรวจสอบอีกครั้ง</span>' :
+        it.skuAuto === 'fuzzy' ? ' <span style="font-size:10px;color:#2563eb">🔍 จับคู่แบบใกล้เคียง — ตรวจสอบอีกครั้ง</span>' : '';
+      html += '<div style="margin-top:4px"><span style="font-size:10px;color:#16a34a;font-weight:700">✓ ตรง SKU ในระบบ</span>' + skuBadge + '</div>';
+    }
+    if (it.qtyAuto) {
+      html += '<div style="margin-top:2px"><span style="font-size:10px;color:#2563eb">🧠 ปรับจำนวนจากค่าที่เคยแก้ไว้ก่อนหน้า (OCR อ่านได้ ' + sanitize(String(it.origQty)) + ') — ตรวจสอบอีกครั้ง</span></div>';
     }
     html += '</div>';
   });
@@ -528,10 +644,18 @@ function _pdfpoRenderConfirm() {
 function _pdfpoDealerPick(dealerId) {
   _pdfpoState.dealerId = dealerId;
   _pdfpoState.dealerCertain = !!dealerId;
+  _pdfpoState.dealerLearned = false;
+  if (dealerId) _pdfpoRememberDealerMatch(_pdfpoState.parsed, dealerId);
   var dealer = dealerId ? ST.getOne('dealers', dealerId) : null;
   _pdfpoState.candidates = (dealer && typeof _pdfiFindCandidateSOs === 'function') ? _pdfiFindCandidateSOs(dealer, _pdfpoState.parsed.poNo) : [];
   var exact = _pdfpoState.candidates.filter(function(c) { return c.reason === 'exact'; });
   _pdfpoState.revTargetSoId = exact.length === 1 ? exact[0].so.id : '';
+  _pdfpoRenderConfirm();
+}
+
+function _pdfpoForceDealerPicker() {
+  _pdfpoState.dealerCertain = false;
+  _pdfpoState.dealerLearned = false;
   _pdfpoRenderConfirm();
 }
 
@@ -548,11 +672,19 @@ function _pdfpoFieldChanged(field, value) {
 function _pdfpoItemProductChanged(idx, text) {
   var it = _pdfpoState.items[idx];
   var prod = (typeof _pipeResolveProduct === 'function') ? _pipeResolveProduct(text) : null;
-  if (prod) { it.sku = prod.sku || ''; it.name = prod.name; it.matched = true; }
-  else { it.sku = ''; it.name = text; it.matched = false; }
+  if (prod) {
+    it.sku = prod.sku || ''; it.name = prod.name; it.matched = true; it.skuAuto = '';
+    if (_pdfpoState.dealerId && it.origCode && it.sku) _pdfpoRememberSkuCorrection(_pdfpoState.dealerId, it.origCode, it.sku);
+  } else { it.sku = ''; it.name = text; it.matched = false; it.skuAuto = ''; }
   _pdfpoRenderConfirm();
 }
-function _pdfpoItemQtyChanged(idx, val) { _pdfpoState.items[idx].qty = Math.max(1, Math.round(Number(val) || 1)); _pdfpoRenderConfirm(); }
+function _pdfpoItemQtyChanged(idx, val) {
+  var it = _pdfpoState.items[idx];
+  var newQty = Math.max(1, Math.round(Number(val) || 1));
+  it.qty = newQty; it.qtyAuto = false;
+  if (_pdfpoState.dealerId && it.origCode && it.origQty != null) _pdfpoRememberQtyCorrection(_pdfpoState.dealerId, it.origCode, it.origQty, newQty);
+  _pdfpoRenderConfirm();
+}
 function _pdfpoItemPriceChanged(idx, val) { _pdfpoState.items[idx].unitPrice = Number(val) || 0; _pdfpoRenderConfirm(); }
 function _pdfpoToggleQuickCreate(idx) { _pdfpoState.items[idx].showQuickCreate = !_pdfpoState.items[idx].showQuickCreate; _pdfpoRenderConfirm(); }
 
@@ -567,7 +699,8 @@ function _pdfpoQuickCreateSave(idx) {
   var newProd = addProduct({ name: name, sku: sku, price: price, rrpExVat: price, typePrices: { S: price, A: price, B: price, Other: price } });
   if (typeof syncItemToFirebase === 'function') syncItemToFirebase('products', newProd);
   var it = _pdfpoState.items[idx];
-  it.sku = newProd.sku || ''; it.name = newProd.name; it.matched = true; it.showQuickCreate = false;
+  it.sku = newProd.sku || ''; it.name = newProd.name; it.matched = true; it.showQuickCreate = false; it.skuAuto = '';
+  if (_pdfpoState.dealerId && it.origCode && it.sku) _pdfpoRememberSkuCorrection(_pdfpoState.dealerId, it.origCode, it.sku);
   toast('✅ เพิ่มสินค้า "' + name + '" แล้ว');
   _pdfpoRenderConfirm();
 }
