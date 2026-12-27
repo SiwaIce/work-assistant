@@ -6,7 +6,7 @@
 var poTrackerFlt = 'all'; // all | notdone | done
 var poTrackerDealerFlt = '';
 var poTrackerTypeFlt = ''; // '' | project | runrate — แยก SO โครงการ กับ Run rate
-var poTrackerMainTab = 'summary'; // summary | cards — แยก tab สรุปรายการสินค้า กับ การ์ด PO/SO (แสดงเฉพาะตอนเลือก Dealer แล้ว) | reserve1021 — แท็บติดตามการจองคลัง 1021 (แสดงได้ทุกเมื่อ ไม่ต้องเลือก Dealer) | byProduct — แท็บ "📦 ตาม PO / 📋 ตาม SO / 🧰 ตามสินค้า" (ของเดิมในหน้า Dealer มาไว้ตรงนี้ด้วย + โหมดรวมทุก Dealer, เปิดได้ทุกเมื่อไม่ต้องเลือก Dealer ก่อนก็ได้)
+var poTrackerMainTab = 'summary'; // summary | cards — แยก tab สรุปรายการสินค้า กับ การ์ด PO/SO (แสดงเฉพาะตอนเลือก Dealer แล้ว) | reserve1021 — แท็บติดตามการจองคลัง 1021 (แสดงได้ทุกเมื่อ ไม่ต้องเลือก Dealer) | byProduct — แท็บ "📦 ตาม PO / 📋 ตาม SO / 🧰 ตามสินค้า" (ของเดิมในหน้า Dealer มาไว้ตรงนี้ด้วย + โหมดรวมทุก Dealer, เปิดได้ทุกเมื่อไม่ต้องเลือก Dealer ก่อนก็ได้) | duplicates — แท็บตรวจรายการ PO/Invoice ที่น่าสงสัยว่าซ้ำ (ดู _poTrackerDuplicatesHtml)
 var poTrackerProductAllDealer = false; // ใช้เฉพาะแท็บ byProduct — false = ดูเฉพาะ Dealer ที่เลือกอยู่ (poTrackerDealerFlt) | true = รวมทุก Dealer
 var poTrackerSearch = '';
 var poTrackerStatusFlt = ''; // '' = ทุกสถานะ, ไม่งั้นตรงกับ key ใน SO_STATUS
@@ -951,11 +951,14 @@ function poTrackerToggleUrgentFlt(which) {
 // รวมปุ่ม Export/Import/มุมมอง Dealer/จองคลัง/Invoice ที่เดิมเรียงเป็นแถวแยก กินพื้นที่ก่อนเจอรายการจริง
 function _poTrackerMoreMenuHtml() {
   var dealerGo = poTrackerDealerFlt ? ',{dealerName:\'' + sanitize(poTrackerDealerFlt).replace(/'/g, "\\'") + '\'}' : '';
+  var dupCount = (typeof _poTrackerDuplicateInvoiceGroups === 'function' ? _poTrackerDuplicateInvoiceGroups().length : 0) +
+    (typeof _poTrackerDuplicatePOGroups === 'function' ? _poTrackerDuplicatePOGroups().length : 0);
   return (
     '<div class="ov-grp-label">มุมมอง</div>' +
     '<button onclick="closeOvMenu();go(\'poTrackerDealer\'' + dealerGo + ')">🏪 ดูแยกตาม Dealer</button>' +
     '<button onclick="closeOvMenu();poTrackerMainTab=(poTrackerMainTab===\'reserve1021\'?\'summary\':\'reserve1021\');render()">🔖 จองคลัง 1021</button>' +
     '<button onclick="closeOvMenu();poTrackerMainTab=(poTrackerMainTab===\'invoice\'?\'summary\':\'invoice\');render()">🧾 Track Invoice</button>' +
+    '<button onclick="closeOvMenu();poTrackerMainTab=(poTrackerMainTab===\'duplicates\'?\'summary\':\'duplicates\');render()">🔁 ตรวจรายการซ้ำ' + (dupCount ? ' <span class="nb">' + dupCount + '</span>' : '') + '</button>' +
     '<hr>' +
     '<div class="ov-grp-label">Export / Import</div>' +
     '<button onclick="closeOvMenu();poTrackerExportXlsx()">📤 Export Excel</button>' +
@@ -1118,6 +1121,12 @@ function rPOTracker(el) {
 
   if (poTrackerMainTab === 'invoice') {
     html += _poTrackerInvoiceTrackHtml();
+    el.innerHTML = html;
+    return;
+  }
+
+  if (poTrackerMainTab === 'duplicates') {
+    html += _poTrackerDuplicatesHtml();
     el.innerHTML = html;
     return;
   }
@@ -2355,6 +2364,151 @@ function _poTrackerInvoiceTrackHtml() {
       '<td style="padding:6px 10px;text-align:right">' + fmtMoney(grandTotal) + '</td><td></td></tr>';
     html += '</tbody></table></div></div>';
   });
+  html += '</div>';
+  return html;
+}
+
+// ================================================================
+// 🔁 ตรวจรายการซ้ำ — เลข Invoice/PO ลูกค้าที่ซ้ำกันข้าม SO อาจเป็นเพราะ (1) บันทึกรอบส่งมอบ/นำเข้า PDF
+// ซ้ำโดยไม่ตั้งใจ (ยอดเท่ากันเป๊ะในรอบเดียวกัน หรือแม้แต่ SO เดียวกัน) หรือ (2) เป็นของจริงที่ถูกต้อง เช่น
+// Invoice ใบเดียวถูกออกให้ครอบคลุมหลาย SO/แบ่งส่งหลายรอบ (ยอดคนละยอดต่อ SO) — ไม่ลบอะไรอัตโนมัติ แค่ชี้ให้ตรวจ
+// แล้วให้ผู้ใช้เลือกเองว่าจะลบรอบไหน/SO ไหนทิ้ง (ใช้ deleteSOShipmentRound/deleteSalesOrder เดิม มี confirm/undo toast
+// อยู่แล้วเป็นด่านรีวิวก่อนลบจริง)
+// ================================================================
+
+// เลข Invoice ที่มีมากกว่า 1 รอบส่งมอบ จัดระดับความน่าสงสัย: dup = รอบซ้ำใน SO เดียวกัน (มักเป็นบันทึก/นำเข้าซ้ำ)
+// check = คนละ SO แต่ยอดเท่ากันเป๊ะ (เผื่อพิมพ์/เลือก SO ผิดตอนบันทึก) · split = คนละ SO คนละยอด (ส่วนใหญ่เป็น Invoice เดียวครอบหลาย SO จริง แต่ก็ยังโชว์ให้ตรวจ)
+function _poTrackerDuplicateInvoiceGroups() {
+  var groups = (typeof soGroupShipmentsByInvoice === 'function') ? soGroupShipmentsByInvoice() : [];
+  return groups.filter(function(g) { return g.rounds.length > 1; }).map(function(g) {
+    var bySoCount = {};
+    var amountKeys = {};
+    g.rounds.forEach(function(r) {
+      var items = (typeof _soShipRoundItemsWithPrice === 'function') ? _soShipRoundItemsWithPrice(r) : [];
+      r._amt = items.reduce(function(s, it) { return s + (Number(it.total) || 0); }, 0);
+      bySoCount[r.soId] = (bySoCount[r.soId] || 0) + 1;
+      amountKeys[Math.round(r._amt * 100)] = true;
+    });
+    var sameSO = Object.keys(bySoCount).some(function(k) { return bySoCount[k] > 1; });
+    var sameAmt = Object.keys(amountKeys).length === 1;
+    var severity = sameSO ? 'dup' : (sameAmt ? 'check' : 'split');
+    return { group: g, severity: severity };
+  }).sort(function(a, b) {
+    var rank = { dup: 0, check: 1, split: 2 };
+    return rank[a.severity] - rank[b.severity];
+  });
+}
+
+// เลข PO ลูกค้าที่ซ้ำกันข้าม SO คนละใบ (เทียบ string ตรงๆ — PO ฉบับแก้ไข/REV ปกติจะมีคำต่อท้ายต่างกันอยู่แล้วจึงไม่ชนกันเอง)
+function _poTrackerDuplicatePOGroups() {
+  var all = ST.getAll('salesOrders');
+  var byPO = {};
+  all.forEach(function(s) {
+    var po = (s.customerPO || '').trim();
+    if (!po) return;
+    byPO[po] = byPO[po] || [];
+    byPO[po].push(s);
+  });
+  return Object.keys(byPO).map(function(k) { return { po: k, sos: byPO[k] }; }).filter(function(g) { return g.sos.length > 1; });
+}
+
+var _poTrackerDupSevInfo = {
+  dup:   { label: '🔴 น่าจะซ้ำจริง — รอบส่งมอบซ้ำกันใน SO เดียวกัน', bg: 'rgba(239,68,68,.12)', bd: 'rgba(239,68,68,.4)', color: '#ef4444' },
+  check: { label: '🟡 ยอดเท่ากันเป๊ะคนละ SO — ควรตรวจสอบว่าเลือก SO ผิดหรือไม่', bg: 'rgba(245,158,11,.12)', bd: 'rgba(245,158,11,.4)', color: '#b45309' },
+  split: { label: '🟢 คนละยอด — มักเป็น Invoice ใบเดียวครอบหลาย SO/แบ่งส่งหลายรอบ (ของปกติ) แต่ยังตรวจดูได้', bg: 'rgba(100,116,139,.1)', bd: 'rgba(100,116,139,.3)', color: 'var(--text2)' }
+};
+
+function _poTrackerDuplicateInvoiceGroupHtml(entry) {
+  var g = entry.group, sev = _poTrackerDupSevInfo[entry.severity];
+  var soSet = {}, grandTotal = 0;
+  g.rounds.forEach(function(r) { soSet[r.soNumber] = true; grandTotal += r._amt || 0; });
+  var html = '<div style="border:1px solid ' + sev.bd + ';border-radius:10px;overflow:hidden;margin-bottom:12px">';
+  html += '<div style="padding:8px 14px;background:' + sev.bg + ';color:' + sev.color + ';font-size:11.5px;font-weight:600">' + sev.label + '</div>';
+  html += '<div style="padding:10px 14px;background:var(--bg2);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">';
+  html += '<div style="font-weight:700">' + qcopyHtml(g.invoiceNumber) + (g.invoiceDate ? ' <span style="color:var(--text2);font-size:11px">(' + fD(g.invoiceDate) + ')</span>' : '') + '</div>';
+  html += '<div style="font-size:11px;color:var(--text2)">' + Object.keys(soSet).length + ' SO · ' + g.rounds.length + ' รอบ · รวม ' + fmtMoney(grandTotal) + '</div>';
+  html += '</div>';
+  html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">';
+  html += '<thead><tr style="text-align:left;background:var(--bg2)">' +
+    '<th style="padding:6px 10px;font-weight:600;color:var(--text2)">SO</th>' +
+    '<th style="padding:6px 10px;font-weight:600;color:var(--text2)">Dealer</th>' +
+    '<th style="padding:6px 10px;font-weight:600;color:var(--text2)">วันที่ส่ง</th>' +
+    '<th style="padding:6px 10px;font-weight:600;color:var(--text2)">DO</th>' +
+    '<th style="padding:6px 10px;font-weight:600;color:var(--text2);text-align:right">ยอดรอบนี้</th>' +
+    '<th style="padding:6px 10px;font-weight:600;color:var(--text2)">สถานะจ่าย</th>' +
+    '<th style="padding:6px 10px;font-weight:600;color:var(--text2)">จัดการ</th></tr></thead><tbody>';
+  g.rounds.forEach(function(r) {
+    html += '<tr style="border-top:1px solid var(--border)">';
+    html += '<td style="padding:6px 10px"><a href="#" onclick="closeMForce();go(\'soDetail\',{soId:\'' + sanitize(r.soId) + '\'});return false">' + sanitize(r.soNumber || '-') + '</a></td>';
+    html += '<td style="padding:6px 10px">' + sanitize(r.dealerName || '-') + '</td>';
+    html += '<td style="padding:6px 10px">' + (r.date ? fD(r.date) : '-') + '</td>';
+    html += '<td style="padding:6px 10px">' + sanitize(r.doNumber || '-') + '</td>';
+    html += '<td style="padding:6px 10px;text-align:right">' + fmtMoney(r._amt || 0) + '</td>';
+    html += '<td style="padding:6px 10px">' + (r.paid ? '<span style="color:var(--good)">✅ จ่ายแล้ว</span>' : '<span style="color:#f59e0b">⏳ ยังไม่จ่าย</span>') + '</td>';
+    html += '<td style="padding:6px 10px;white-space:nowrap">' +
+      '<a href="#" onclick="showInvoiceDetailModal(\'' + r.soId + '\',\'' + r.id + '\');return false" title="ดูรายละเอียดรอบนี้" style="text-decoration:none;margin-right:6px">🔎 ดู</a>' +
+      '<a href="#" onclick="if(confirm(\'ลบรอบส่งมอบนี้ออกจากการตรวจรายการซ้ำ และกลับมาหน้านี้ใหม่?\')){deleteSOShipmentRound(\'' + r.soId + '\',\'' + r.id + '\')}return false" title="ลบรอบนี้ (คืนสต็อก + มี dialog ยืนยันอีกชั้น)" style="text-decoration:none;color:#ef4444">🗑️ ลบ</a>' +
+      '</td>';
+    html += '</tr>';
+  });
+  html += '</tbody></table></div></div>';
+  return html;
+}
+
+function _poTrackerDuplicatePOGroupHtml(g) {
+  var html = '<div style="border:1px solid rgba(239,68,68,.4);border-radius:10px;overflow:hidden;margin-bottom:12px">';
+  html += '<div style="padding:10px 14px;background:var(--bg2);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">';
+  html += '<div style="font-weight:700">📄 PO ' + qcopyHtml(g.po) + '</div>';
+  html += '<div style="font-size:11px;color:var(--text2)">' + g.sos.length + ' SO ใช้เลข PO นี้</div>';
+  html += '</div>';
+  html += '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">';
+  html += '<thead><tr style="text-align:left;background:var(--bg2)">' +
+    '<th style="padding:6px 10px;font-weight:600;color:var(--text2)">SO</th>' +
+    '<th style="padding:6px 10px;font-weight:600;color:var(--text2)">Dealer</th>' +
+    '<th style="padding:6px 10px;font-weight:600;color:var(--text2)">สถานะ</th>' +
+    '<th style="padding:6px 10px;font-weight:600;color:var(--text2)">วันที่สร้าง</th>' +
+    '<th style="padding:6px 10px;font-weight:600;color:var(--text2);text-align:right">มูลค่ารวม</th>' +
+    '<th style="padding:6px 10px;font-weight:600;color:var(--text2)">จัดการ</th></tr></thead><tbody>';
+  g.sos.forEach(function(s) {
+    var total = (typeof soComputeTotal === 'function') ? soComputeTotal(s) : 0;
+    var st = SO_STATUS[s.status] || { label: s.status, icon: '?' };
+    html += '<tr style="border-top:1px solid var(--border)">';
+    html += '<td style="padding:6px 10px"><a href="#" onclick="closeMForce();go(\'soDetail\',{soId:\'' + sanitize(s.id) + '\'});return false">' + sanitize(s.soNumber || '-') + '</a></td>';
+    html += '<td style="padding:6px 10px">' + sanitize(s.dealerName || '-') + '</td>';
+    html += '<td style="padding:6px 10px">' + st.icon + ' ' + sanitize(st.label || '') + '</td>';
+    html += '<td style="padding:6px 10px">' + (s.createdAt ? fD(s.createdAt.slice(0, 10)) : '-') + '</td>';
+    html += '<td style="padding:6px 10px;text-align:right">' + fmtMoney(total) + '</td>';
+    html += '<td style="padding:6px 10px;white-space:nowrap">' +
+      '<a href="#" onclick="closeMForce();go(\'soDetail\',{soId:\'' + sanitize(s.id) + '\'});return false" title="เปิดดู SO นี้" style="text-decoration:none;margin-right:6px">🔎 ดู</a>' +
+      '<a href="#" onclick="if(confirm(\'ลบ SO ' + sanitize((s.soNumber || '').replace(/'/g, "\\'")) + ' ทั้งใบ ใช่หรือไม่? (กู้คืนได้ทันทีจากปุ่ม Undo ที่จะขึ้นมา)\')){deleteSalesOrder(\'' + s.id + '\')}return false" title="ลบ SO นี้ทั้งใบ (มี Undo)" style="text-decoration:none;color:#ef4444">🗑️ ลบ SO</a>' +
+      '</td>';
+    html += '</tr>';
+  });
+  html += '</tbody></table></div></div>';
+  return html;
+}
+
+function _poTrackerDuplicatesHtml() {
+  var invGroups = _poTrackerDuplicateInvoiceGroups();
+  var poGroups = _poTrackerDuplicatePOGroups();
+  var html = '<div class="card" style="padding:16px">';
+  html += '<div style="font-weight:600;margin-bottom:4px">🔁 ตรวจรายการซ้ำ (เลข Invoice / PO ลูกค้า)</div>';
+  html += '<div class="hint" style="margin-bottom:12px">สแกนทุก SO หาเลข Invoice หรือ PO ลูกค้าที่ถูกใช้มากกว่า 1 ครั้ง ไม่ลบอะไรอัตโนมัติ — ตรวจรายละเอียดแต่ละกลุ่มแล้วค่อยเลือกลบเองถ้าเป็นของซ้ำจริง การลบมี dialog ยืนยันอีกชั้นเสมอ และการลบ SO ทั้งใบกู้คืนได้ทันทีด้วยปุ่ม Undo</div>';
+
+  html += '<div style="font-weight:700;margin-bottom:8px">🧾 เลข Invoice ซ้ำกัน (' + invGroups.length + ')</div>';
+  if (!invGroups.length) {
+    html += '<div class="hint" style="margin-bottom:16px">✅ ไม่พบเลข Invoice ที่ใช้ซ้ำกัน</div>';
+  } else {
+    invGroups.forEach(function(entry) { html += _poTrackerDuplicateInvoiceGroupHtml(entry); });
+  }
+
+  html += '<div style="font-weight:700;margin:16px 0 8px">📄 เลข PO ลูกค้าซ้ำกัน (' + poGroups.length + ')</div>';
+  if (!poGroups.length) {
+    html += '<div class="hint">✅ ไม่พบเลข PO ลูกค้าที่ใช้ซ้ำกัน</div>';
+  } else {
+    poGroups.forEach(function(g) { html += _poTrackerDuplicatePOGroupHtml(g); });
+  }
+
   html += '</div>';
   return html;
 }
