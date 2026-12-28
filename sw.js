@@ -8,7 +8,7 @@
 // กลับต้องรอ network ก่อนเสมอ (ผู้ใช้แจ้ง 2026-09-21) — แลกมาด้วยโค้ดใหม่หลัง deploy อาจช้าไปหนึ่งรอบเปิดแอป
 // ก่อนแคชจะอัพเดตให้เอง (ไม่ต้องรอ user สั่งอะไรเพิ่ม)
 // ================================================================
-var CACHE_VERSION = 'dji-sales-v771';   // ⬅️ bump เลขนี้ทุกครั้งที่ deploy โค้ดใหม่ (v1 → v2 → v3 ...)
+var CACHE_VERSION = 'dji-sales-v772';   // ⬅️ bump เลขนี้ทุกครั้งที่ deploy โค้ดใหม่ (v1 → v2 → v3 ...)
 
 // app shell ที่จะ precache (relative path → ทำงานใต้ /work-assistant/)
 var APP_SHELL = [
@@ -28,9 +28,13 @@ var APP_SHELL = [
   './views-dealer.js',
   './views-pipeline.js',
   './views-visit.js',
+  './views-teamvisitplan.js',
   './views-work.js',
+  './views-announcements.js',
+  './views-leads.js',
   './views-prospects.js',
   './views-quotation.js',
+  './views-notes.js',
   './kanban.js',
   './export.js',
   './admin.js',
@@ -44,11 +48,15 @@ var APP_SHELL = [
   './views-salesinvoicereport.js',
   './views-so.js',
   './views-pdfimport.js',
+  './views-pdfimport-quote.js',
+  './views-pdfimport-po.js',
   './views-runrate.js',
   './views-djiledger.js',
   './views-worklist.js',
   './views-djiprojects.js',
   './views-stock.js',
+  './views-potracker.js',
+  './views-customersummary.js',
   './app.js'
 ];
 

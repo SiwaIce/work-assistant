@@ -371,6 +371,12 @@ var SYNC_KEY_MAP = {
   'goals_v2': 'goals_v2',
   'kpiConfig': 'kpiConfig',
   'kpiEntries': 'kpiEntries',
+  // ✅ เพิ่ม 2026-12-28 — views-kpi.js push ขึ้น Firestore อยู่แล้ว (syncToFirebase('kpiRunRateLogs', ...),
+  // getCollectionRef ไม่เช็ค map นี้) แต่ initFirebaseListeners()/migrateLocalToFirebase() ใช้ ALL_SYNC_KEYS
+  // ที่มาจาก map นี้เท่านั้น ไม่มี key นี้เลยไม่เคยถูกดึงกลับลงเครื่อง/เซสชันอื่น (ข้อมูล Run Rate log ค้าง
+  // อยู่ device เดิมที่กดบันทึก) — รายการมี .id ของตัวเองทุกอัน (kpirr_...) จึงรวมกับของบนคลาวด์ตาม id ได้
+  // โดยไม่ทับข้อมูลเดิม (เหมือนคอลเลกชัน array-with-id อื่นๆ ทั้งหมด)
+  'kpiRunRateLogs': 'kpiRunRateLogs',
   'lineTmpl': 'lineTmpl',
   'emailTmpl': 'emailTmpl',
   'dailylog': 'dailylog',
